@@ -33,7 +33,14 @@ of truth for the request/response schema shared by both ends.
 
 ## Getting started
 
-- `mc-mod/`: Forge 1.20.1 MDK (Forge 47.x) using the bundled Gradle wrapper
+See **`docs/env-setup.md`** for JDK 17 (Temurin) installation, `JAVA_HOME` /
+`PATH` configuration, and Forge MDK notes. Quick check:
+
+```powershell
+.\scripts\setup-java.ps1
+```
+
+- `mc-mod/`: Forge 1.20.1 MDK (Forge 47.4.10) using the bundled Gradle wrapper
   (`gradlew`). Requires JDK 17 (Eclipse Temurin 17).
 - `ai-engine/`: Python 3.12 with a virtual environment, FastAPI, and uvicorn.
 

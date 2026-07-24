@@ -7,61 +7,94 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.forgespi.language.IModInfo;
+import net.minecraftforge.registries.ForgeRegistries;
 
-/**
+/*
  * Reads the current client-side game state and assembles {@link GameContext} POJOs.
- * This is the data-collection layer: Forge/Minecraft APIs in, plain records out.
+ * Data-collection layer
+ * Input: Forge/Minecraft APIs
+ * Output: Plain records
  */
-public final class ContextCollector
-{
+public final class ContextCollector{
     private ContextCollector()
     {
     }
 
-    /**
-     * Collects a snapshot of the local player's current game context.
-     *
-     * @return assembled context, or {@code null} if the player/world is not available
-     */
+    /*
+    Collects a snapshot of the local player's current game context.
+    @return assembled context, or {@code null} if the player/world is not available
+    */
     public static GameContext collect()
     {
-        // TODO: obtain Minecraft instance, validate player + level, delegate to helpers
-        return null;
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        Level level = mc.level;
+
+        if (player == null || level == null){
+            return null;
+        }
+
+        BlockPos blockPos = player.blockPosition();
+        
+        return new GameContext(
+            collectPosition(blockPos),
+            collectDimensionId(level),
+            collectBiomeId(level, blockPos),
+            collectInventory(player.getInventory()),
+            collectMods()
+    );
     }
 
-    private static Position collectPosition(BlockPos blockPos)
-    {
-        // TODO: map BlockPos -> Position
-        return null;
+    /*
+    Converts a Minecraft block position into the contract {@link Position} POJO.
+    BlockPos - game type; 
+    Position is what we serialize as {@code context.position}.
+    */
+    private static Position collectPosition(BlockPos blockPos){
+        return new Position(blockPos.getX(), blockPos.getY(), blockPos.getZ());
     }
 
-    private static String collectDimensionId(Level level)
-    {
-        // TODO: level.dimension().location().toString()
-        return null;
+    private static String collectDimensionId(Level level){
+        return level.dimension().location().toString();
     }
 
-    private static String collectBiomeId(Level level, BlockPos blockPos)
-    {
-        // TODO: resolve biome registry key at blockPos -> resource location string
-        return null;
+    private static String collectBiomeId(Level level, BlockPos blockPos){
+        return level.getBiome(blockPos)
+                .unwrapKey()
+                .map(key -> key.location().toString())
+                .orElse(null);
     }
 
-    private static List<InventoryEntry> collectInventory(Inventory inventory)
-    {
-        // TODO: iterate non-empty stacks; BuiltInRegistries.ITEM.getKey(item)
-        return new ArrayList<>();
+    private static List<InventoryEntry> collectInventory(Inventory inventory){
+        List<InventoryEntry> entries = new ArrayList<>();
+
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++){     // backpack slot size
+            ItemStack stack = inventory.getItem(slot);      // Itemstack of current item
+            if (stack.isEmpty()){
+                continue;
+            }
+
+            ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());    // get item's name
+            if (itemId == null){
+                continue;
+            }
+
+            entries.add(new InventoryEntry(itemId.toString(), stack.getCount()));       // "inventory": [{ "item": "minecraft:oak_log", "count": 12 }]
+        }
+        return entries;
     }
 
-    private static List<ModEntry> collectMods()
-    {
-        // TODO: ModList.get().getMods() -> id + version
-        return new ArrayList<>();
+    private static List<ModEntry> collectMods(){
+        List<ModEntry> entries = new ArrayList<>();
+        for (IModInfo modInfo : ModList.get().getMods()){
+            entries.add(new ModEntry(modInfo.getModId(), modInfo.getVersion().toString()));
+        }
+        return entries;     // "mods": [{ "id": "minecraft", "version": "1.20.1" }, { "id": "forge", "version": "47.2.0" }, ...]
     }
 }

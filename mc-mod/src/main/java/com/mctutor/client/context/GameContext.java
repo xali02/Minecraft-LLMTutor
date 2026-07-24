@@ -11,10 +11,8 @@ public record GameContext(
         String dimension,
         String biome,
         List<InventoryEntry> inventory,
-        List<ModEntry> mods)
-{
-    public GameContext
-    {
+        List<ModEntry> mods){
+    public GameContext{
         inventory = List.copyOf(inventory);
         mods = List.copyOf(mods);
     }

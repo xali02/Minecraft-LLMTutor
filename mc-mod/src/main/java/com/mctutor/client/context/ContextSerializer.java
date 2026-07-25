@@ -14,7 +14,13 @@ public final class ContextSerializer{
     private ContextSerializer()
     {
     }
-    
+
+    /**
+     * Converts a {@link GameContext} into the {@code context} object JSON string.
+     *
+     * @param context collected game snapshot; must not be {@code null}
+     * @return compact JSON, e.g. {@code {"position":{"x":0,"y":64,"z":0},...}}
+     */
     public static String serialize(GameContext context){
         if (context == null){
             throw new IllegalArgumentException("context must not be null");

@@ -1,53 +1,23 @@
 # MCTutor
 
-An in-game AI tutor for Minecraft. A Forge mod collects the player's current
-context (inventory, biome, dimension, position, installed mods) alongside a
-question typed via `/aitutor <question>`, sends it to a local Python AI Engine
-over HTTP, and shows the answer back in the chat.
+MCTutor is an in-game AI tutor for Minecraft. Type a question with `/aitutor` in natural language, the mod gathers what's happening in your world—inventory, biome, dimension, position, installed mods, then sends it to a local Python service to call LLMs (currently support DeepSeek-V4-Flash. The answer comes back in chat.
 
-## Repository layout (monorepo)
+## What's in this repo
 
-- `mc-mod/` — Forge 1.20.1 mod (game adapter layer). Only collects context and
-  renders answers; contains no AI logic.
-- `ai-engine/` — Python AI Engine. Local HTTP service with modules reserved for
-  Context / Facts / Knowledge / Planner / PromptBuilder / LLM.
-- `docs/` — Architecture notes and the communication contract (JSON schema)
-  shared between both ends.
+The project is split into two parts:
 
-## End-to-end data flow (Milestone 1)
+`mc-mod/` — a Forge 1.20.1 mod that runs inside the game. It collects in-game context, calls the AI service over HTTP, and teachs how to play! Give a better insight in understanding the game. 
 
-```
-/aitutor <question>
-  -> ClientCommand handler
-  -> ContextCollector (inventory / biome / dimension / position / mod list)
-  -> HttpClient (async POST http://127.0.0.1:8000/ask)
-  -> Python FastAPI stub service
-  -> answer / sources / confidence / next_steps
-  -> in-game chat
-```
+`ai-engine/` — a Python service that handles reasoning, knowledge lookup, and LLM calls. Implementation is still in progress.
 
-## Communication contract
+## How it works
 
-`POST http://127.0.0.1:8000/ask` — see `docs/contract.md` as the single source
-of truth for the request/response schema shared by both ends.
+Simply run `/aitutor <question>`, the mod collects a snapshot of your game state, and you'll get the answer in the chat.
+
+The request carries your question plus context: block position, dimension, biome, inventory, and mod list. The response includes `answer`, `sources`, `confidence`, and `next_steps` as JSON fields.
 
 ## Getting started
 
-See **`docs/env-setup.md`** for JDK 17 (Temurin) installation, `JAVA_HOME` /
-`PATH` configuration, and Forge MDK notes. Quick check:
+You need **JDK 17** (Eclipse Temurin) for the mod and **Python 3.12** for the AI engine. The Forge MDK (1.20.1, Forge 47.4.10) is already bundled under `mc-mod/`.
 
-```powershell
-.\scripts\setup-java.ps1
-```
-
-- `mc-mod/`: Forge 1.20.1 MDK (Forge 47.4.10) using the bundled Gradle wrapper
-  (`gradlew`). Requires JDK 17 (Eclipse Temurin 17).
-- `ai-engine/`: Python 3.12 with a virtual environment, FastAPI, and uvicorn.
-
-## Roadmap
-
-- **M1** — Mod context collection + local HTTP round-trip (Python stub).
-- **M2** — Facts Engine (parse mods.toml / recipes / loot tables / tags).
-- **M3** — Knowledge Engine (RAG) + Prompt Builder + DeepSeek integration.
-- **M4** — Planner (progression tracking) + explainable answers.
-- **M5** — GUI panel to complement/replace the chat command.
+**The repo is still under construction. Check later to meet the aitutor!**

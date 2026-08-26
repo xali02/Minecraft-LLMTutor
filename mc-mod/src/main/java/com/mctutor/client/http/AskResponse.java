@@ -3,7 +3,7 @@ package com.mctutor.client.http;
 import java.util.List;
 
 /**
- * POST {@code /ask} response body. Python -> Mod (Json)
+ * Structured answer from the in-process AI engine (formerly the Python {@code /ask} response).
  */
 public record AskResponse(
         String answer,

@@ -62,7 +62,7 @@ public final class AiTutorClientCommands
         String contextJson = ContextSerializer.serialize(context);
         LOGGER.info("aitutor context json: {}", contextJson);
 
-        sendPlayerMessage(Component.literal("[MCTutor] Sending question to AI Engine..."));
+        sendPlayerMessage(Component.literal("[MCTutor] Asking AI tutor..."));
 
         AiEngineClient.ask(question, context)
                 .thenAccept(AiTutorClientCommands::onAskSuccess)
@@ -74,7 +74,7 @@ public final class AiTutorClientCommands
         return 1;
     }
 
-    /** Runs on an HTTP worker thread; must hop back to the game main thread for chat UI. */
+    /** May run on an HTTP worker thread; hop back to the game main thread for chat UI. */
     private static void onAskSuccess(AskResponse response)
     {
         Minecraft.getInstance().execute(() -> {
@@ -88,7 +88,7 @@ public final class AiTutorClientCommands
         Minecraft.getInstance().execute(() -> {
             String message = AiEngineClient.friendlyError(error);
             sendPlayerMessage(Component.literal("[MCTutor] " + message));
-            LOGGER.error("aitutor HTTP failed", error);
+            LOGGER.error("aitutor ask failed", error);
         });
     }
 

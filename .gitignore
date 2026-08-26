@@ -28,18 +28,15 @@ mc-mod/eclipse/
 # Keep the Gradle wrapper jar tracked; ignore local caches only.
 
 # ---------------------------------------------------------------------------
-# ai-engine/ (Python AI Engine)
+# Secrets / local config
 # ---------------------------------------------------------------------------
-ai-engine/.venv/
-ai-engine/venv/
-ai-engine/__pycache__/
-ai-engine/**/__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Secrets / local config (contract keeps a committed .env.example instead)
 .env
-ai-engine/.env
+# docs
+/docs/
+
+# ---------------------------------------------------------------------------
+# Cursor local rules (optional)
+# ---------------------------------------------------------------------------
+.cursor/rules/development-workflow.mdc
+.cursor/rules/learning-oriented-development.mdc
+.cursor/rules/grill-with-doc.mdc

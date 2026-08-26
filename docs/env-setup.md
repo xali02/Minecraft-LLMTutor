@@ -1,8 +1,8 @@
 # Environment setup (Milestone 1)
 
 This guide covers the prerequisites for the MCTutor monorepo: **JDK 17 (Eclipse
-Temurin)** for `mc-mod/` and **Python 3.12** for `ai-engine/`. Forge MDK
-1.20.1 (Forge 47.4.10) is already checked into `mc-mod/`.
+Temurin)** for `mc-mod/`. Forge MDK 1.20.1 (Forge 47.4.10) is already checked
+into `mc-mod/`. The AI engine runs in-process inside the mod (no Python).
 
 ## Quick verify
 
@@ -110,19 +110,18 @@ Expand-Archive -Path "$env:TEMP\forge-mdk.zip" -DestinationPath "$env:TEMP\forge
 Copy-Item -Path "$env:TEMP\forge-mdk\*" -Destination mc-mod -Recurse -Force
 ```
 
-## Python — `ai-engine/`
+## AI engine config
 
-Python **3.12** is required for the AI Engine stub service (Milestone 1).
+After the first `/aitutor` (or on first `EngineConfig.load()`), the game writes
+`config/mctutor.properties` under the run / game directory. Set:
 
-```powershell
-python --version   # expect Python 3.12.x
+```properties
+deepseek.api_key=sk-...
 ```
-
-Virtual environment and dependencies are set up in a later milestone task.
 
 ## Checklist
 
 - [ ] `java -version` → Temurin 17
 - [ ] `echo $env:JAVA_HOME` → JDK 17 install path
 - [ ] `cd mc-mod; .\gradlew.bat --version` → Gradle 8.x, JVM 17
-- [ ] `python --version` → 3.12.x
+- [ ] `config/mctutor.properties` has a valid `deepseek.api_key`

@@ -6,7 +6,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonSyntaxException;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -141,8 +140,7 @@ public final class DeepSeekClient
         {
             throw error;
         }
-        catch (JsonSyntaxException | JsonParseException | IllegalStateException | ClassCastException
-               | NullPointerException error)
+        catch (JsonParseException | IllegalStateException | ClassCastException | NullPointerException error)
         {
             throw new DeepSeekException("DeepSeek returned an invalid response", error);
         }

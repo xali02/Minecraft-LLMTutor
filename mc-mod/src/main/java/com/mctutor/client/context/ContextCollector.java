@@ -1,5 +1,8 @@
 package com.mctutor.client.context;
 
+import com.mctutor.client.context.activity.ActivityRecorder;
+import com.mctutor.client.context.activity.ActivitySummary;
+import com.mctutor.client.context.activity.ActivitySummarizer;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,8 +50,14 @@ public final class ContextCollector{
             collectDimensionId(level),
             collectBiomeId(level, blockPos),
             collectInventory(player.getInventory()),
-            collectMods()
+            collectMods(),
+            collectActivities()
     );
+    }
+
+    private static ActivitySummary collectActivities()
+    {
+        return ActivitySummarizer.summarize(ActivityRecorder.log());
     }
 
     /*

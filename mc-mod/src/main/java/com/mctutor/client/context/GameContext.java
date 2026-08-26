@@ -1,5 +1,7 @@
 package com.mctutor.client.context;
 
+import com.mctutor.client.context.activity.ActivitySummary;
+
 import java.util.List;
 
 /**
@@ -11,8 +13,11 @@ public record GameContext(
         String dimension,
         String biome,
         List<InventoryEntry> inventory,
-        List<ModEntry> mods){
-    public GameContext{
+        List<ModEntry> mods,
+        ActivitySummary activities)
+{
+    public GameContext
+    {
         inventory = List.copyOf(inventory);
         mods = List.copyOf(mods);
     }

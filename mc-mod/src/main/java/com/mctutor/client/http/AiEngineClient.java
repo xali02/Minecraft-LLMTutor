@@ -1,91 +1,69 @@
 package com.mctutor.client.http;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.mctutor.client.context.GameContext;
+import com.mctutor.client.engine.AnswerService;
+import com.mctutor.client.engine.DeepSeekClient;
+import com.mctutor.client.engine.DeepSeekException;
+import com.mctutor.client.engine.EngineConfig;
 
-import java.net.ConnectException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
+import java.net.http.HttpTimeoutException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Async HTTP client for the local Python AI Engine ({@code POST /ask}).
- * Network layer: receives POJOs, returns parsed responses; no game-state collection.
+ * Facade for the in-process AI engine.
+ * Keeps a stable {@code ask(...)} entry for commands; delegates to {@link AnswerService}.
  */
-public final class AiEngineClient{      // Initilization
-    private static final URI ASK_URI = URI.create("http://127.0.0.1:8000/ask");
-    private static final Duration TIMEOUT = Duration.ofSeconds(10);
-
-    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-            .connectTimeout(TIMEOUT)
-            .build();
-
-    private static final Gson GSON = new GsonBuilder()
-            .disableHtmlEscaping()
-            .create();
-
+public final class AiEngineClient
+{
     private AiEngineClient()
     {
     }
 
     /**
-     * Sends the question and context to the AI Engine without blocking the caller thread.
+     * Asks the in-process engine without blocking the caller thread.
+     * Loads {@link EngineConfig} on each call so edits to {@code mctutor.properties} apply next ask.
      *
-     * @return a future completed on an HTTP worker thread when the response arrives
+     * @return a future completed when DeepSeek responds (or fails)
      */
-    public static CompletableFuture<AskResponse> ask(String question, GameContext context){     // Async
+    public static CompletableFuture<AskResponse> ask(String question, GameContext context)
+    {
         Objects.requireNonNull(question, "question");
         Objects.requireNonNull(context, "context");
 
-        AskRequest payload = new AskRequest(question, context, "");     // POJO -> JSON
-        String body = GSON.toJson(payload);
-
-        HttpRequest request = HttpRequest.newBuilder()      // HTTP POST Request
-                .uri(ASK_URI)
-                .timeout(TIMEOUT)
-                .header("Content-Type", "application/json; charset=utf-8")
-                .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                .build();
-
-        return HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-                .thenApply(AiEngineClient::parseResponse);
+        EngineConfig config = EngineConfig.load();
+        AnswerService answerService = new AnswerService(new DeepSeekClient(config));
+        return answerService.answer(question, context);
     }
 
-    private static AskResponse parseResponse(HttpResponse<String> response){
-        int status = response.statusCode();
-        String body = response.body();
-        
-        // Verify HTTP Status Code
-        if (status < 200 || status >= 300){     
-            throw new AiEngineException("HTTP " + status + ": " + body);
-        }
-        
-        // Verify JSON Body
-        AskResponse parsed = GSON.fromJson(body, AskResponse.class);
-        if (parsed == null || parsed.answer() == null){
-            throw new AiEngineException("Invalid response body: " + body);
-        }
-        return parsed;
-    }
+    /** Maps engine / network failures to a short chat-friendly message. */
+    public static String friendlyError(Throwable error)
+    {
+        Throwable cause = rootCause(error);
 
-    public static String friendlyError(Throwable error){       // In-game feedback
-        Throwable cause = error;
-        if (cause.getCause() != null){
-            cause = cause.getCause();
+        if (cause instanceof DeepSeekException)
+        {
+            String message = cause.getMessage();
+            return message != null ? message : "DeepSeek request failed.";
         }
 
-        if (cause instanceof ConnectException){
-            return "AI Engine not reachable at 127.0.0.1:8000. Start the Python service first.";
+        if (cause instanceof HttpTimeoutException)
+        {
+            return "DeepSeek request timed out. Try again or increase deepseek.timeout_seconds in "
+                    + EngineConfig.configPath() + ".";
         }
 
         String message = cause.getMessage();
-        return message != null ? message : "Unknown error while contacting AI Engine.";
+        return message != null ? message : "Unknown error while contacting the AI engine.";
+    }
+
+    private static Throwable rootCause(Throwable error)
+    {
+        Throwable current = error;
+        while (current.getCause() != null && current.getCause() != current)
+        {
+            current = current.getCause();
+        }
+        return current;
     }
 }

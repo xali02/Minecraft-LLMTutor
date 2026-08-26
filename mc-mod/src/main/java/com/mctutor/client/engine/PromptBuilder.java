@@ -11,7 +11,6 @@ import java.util.stream.Collectors;
 
 /**
  * Builds DeepSeek chat messages from the player question and game context.
- * Port of {@code ai-engine/prompt/builder.py}.
  */
 public final class PromptBuilder
 {

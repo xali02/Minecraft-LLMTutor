@@ -10,7 +10,6 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Orchestrates prompt building and LLM generation into an {@link AskResponse}.
- * Port of {@code ai-engine/app/answer_service.py}.
  */
 public final class AnswerService
 {

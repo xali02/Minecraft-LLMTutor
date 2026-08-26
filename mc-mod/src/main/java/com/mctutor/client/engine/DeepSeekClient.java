@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Async client for DeepSeek Chat Completions ({@code POST .../chat/completions}).
- * Port of {@code ai-engine/llm/deepseek.py}; does not build prompts or AskResponse.
+ * Does not build prompts or {@link com.mctutor.client.http.AskResponse}.
  */
 public final class DeepSeekClient
 {

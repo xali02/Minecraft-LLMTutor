@@ -19,8 +19,11 @@ mc-mod/build/
 mc-mod/out/
 mc-mod/run/
 mc-mod/runs/
+mc-mod/run-data/
 mc-mod/logs/
 mc-mod/bin/
+# Local maven target of the publishing block in build.gradle
+mc-mod/mcmodsrepo/
 mc-mod/.settings/
 mc-mod/.classpath
 mc-mod/.project

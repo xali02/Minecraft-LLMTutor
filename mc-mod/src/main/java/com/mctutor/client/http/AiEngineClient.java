@@ -5,6 +5,12 @@ import com.mctutor.client.engine.AnswerService;
 import com.mctutor.client.engine.DeepSeekClient;
 import com.mctutor.client.engine.DeepSeekException;
 import com.mctutor.client.engine.EngineConfig;
+import com.mctutor.client.engine.KnowledgeState;
+import com.mctutor.client.engine.ToolLoop;
+import com.mctutor.client.engine.tool.KnowledgeTools;
+import com.mctutor.client.knowledge.KnowledgeAccess;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 import java.net.http.HttpTimeoutException;
 import java.util.Objects;
@@ -16,6 +22,8 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AiEngineClient
 {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
     private AiEngineClient()
     {
     }
@@ -24,16 +32,62 @@ public final class AiEngineClient
      * Asks the in-process engine without blocking the caller thread.
      * Loads {@link EngineConfig} on each call so edits to {@code mctutor.properties} apply next ask.
      *
+     * <p>Must be called on the client main thread: making sure the modpack knowledge is current
+     * may have to read the client's recipe and tag managers first.
+     *
+     * @param progress told when the model starts a round of lookups; runs on an HTTP worker thread
      * @return a future completed when DeepSeek responds (or fails)
      */
-    public static CompletableFuture<AskResponse> ask(String question, GameContext context)
+    public static CompletableFuture<AskResponse> ask(
+            String question,
+            GameContext context,
+            ToolLoop.Progress progress)
     {
         Objects.requireNonNull(question, "question");
         Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(progress, "progress");
 
         EngineConfig config = EngineConfig.load();
-        AnswerService answerService = new AnswerService(new DeepSeekClient(config));
+        KnowledgeAccess.Snapshot knowledge = currentKnowledge();
+
+        AnswerService answerService = new AnswerService(
+                new DeepSeekClient(config),
+                KnowledgeTools.forIndex(knowledge.index()),
+                stateOf(knowledge),
+                progress);
         return answerService.answer(question, context);
+    }
+
+    /** Convenience overload for callers that do not surface lookup progress. */
+    public static CompletableFuture<AskResponse> ask(String question, GameContext context)
+    {
+        return ask(question, context, ToolLoop.Progress.NONE);
+    }
+
+    /**
+     * Never lets a knowledge problem cost the player an answer: without a pack the model simply
+     * loses its lookups and the prompt tells it to admit the uncertainty.
+     */
+    private static KnowledgeAccess.Snapshot currentKnowledge()
+    {
+        try
+        {
+            return KnowledgeAccess.ensureCurrent();
+        }
+        catch (RuntimeException error)
+        {
+            LOGGER.warn("Answering without modpack knowledge", error);
+            return KnowledgeAccess.Snapshot.unavailable();
+        }
+    }
+
+    private static KnowledgeState stateOf(KnowledgeAccess.Snapshot knowledge)
+    {
+        if (!knowledge.isAvailable())
+        {
+            return KnowledgeState.UNAVAILABLE;
+        }
+        return knowledge.stale() ? KnowledgeState.STALE : KnowledgeState.CURRENT;
     }
 
     /** Maps engine / network failures to a short chat-friendly message. */

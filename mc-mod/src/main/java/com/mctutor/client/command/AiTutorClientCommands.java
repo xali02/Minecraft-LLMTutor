@@ -7,6 +7,10 @@ import com.mctutor.MCTutorMod;
 import com.mctutor.client.context.ContextCollector;
 import com.mctutor.client.context.ContextSerializer;
 import com.mctutor.client.context.GameContext;
+import com.mctutor.client.engine.tool.RecipeChainTool;
+import com.mctutor.client.engine.tool.RecipesForItemTool;
+import com.mctutor.client.engine.tool.ToolCall;
+import com.mctutor.client.engine.tool.UsesOfItemTool;
 import com.mctutor.client.http.AiEngineClient;
 import com.mctutor.client.http.AskResponse;
 import net.minecraft.client.Minecraft;
@@ -19,6 +23,9 @@ import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.slf4j.Logger;
+
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Registers the {@code /aitutor} client command.
@@ -64,7 +71,7 @@ public final class AiTutorClientCommands
 
         sendPlayerMessage(Component.literal("[MCTutor] Asking AI tutor..."));
 
-        AiEngineClient.ask(question, context)
+        AiEngineClient.ask(question, context, AiTutorClientCommands::onToolRound)
                 .thenAccept(AiTutorClientCommands::onAskSuccess)
                 .exceptionally(error -> {
                     onAskFailure(error);
@@ -72,6 +79,36 @@ public final class AiTutorClientCommands
                 });
 
         return 1;
+    }
+
+    /**
+     * Shows what the model decided to look up. Runs on an HTTP worker thread, so the chat write
+     * hops back to the main thread.
+     */
+    private static void onToolRound(int round, List<ToolCall> calls)
+    {
+        String what = calls.stream()
+                .map(AiTutorClientCommands::describe)
+                .collect(Collectors.joining(", "));
+        LOGGER.info("aitutor tool round {}: {}", round, what);
+        Minecraft.getInstance().execute(
+                () -> sendPlayerMessage(Component.literal("[MCTutor] Looking up " + what + "...")));
+    }
+
+    /**
+     * Phrases one lookup for chat. Matching on the tools' own name constants keeps a renamed tool
+     * a compile error rather than a silently generic message.
+     */
+    private static String describe(ToolCall call)
+    {
+        String target = call.argumentSummary();
+        return switch (call.name())
+        {
+            case RecipesForItemTool.NAME -> "recipes for " + target;
+            case UsesOfItemTool.NAME -> "uses of " + target;
+            case RecipeChainTool.NAME -> "the full material chain for " + target;
+            default -> call.name() + " (" + target + ")";
+        };
     }
 
     /** May run on an HTTP worker thread; hop back to the game main thread for chat UI. */

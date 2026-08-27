@@ -1,4 +1,4 @@
 /**
- * Client-side command handlers (e.g. {@code /aitutor}).
+ * Client-side command handlers ({@code /aitutor}, {@code /mctutor export}).
  */
 package com.mctutor.client.command;

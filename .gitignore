@@ -28,6 +28,21 @@ mc-mod/eclipse/
 # Keep the Gradle wrapper jar tracked; ignore local caches only.
 
 # ---------------------------------------------------------------------------
+# ai-engine/ (retired Python service; logic moved into com.mctutor.client.engine)
+# ---------------------------------------------------------------------------
+/ai-engine/
+
+# Python artifacts (in case any script is kept locally)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------------------------------------------------------------------------
 # Secrets / local config
 # ---------------------------------------------------------------------------
 .env

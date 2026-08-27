@@ -2,7 +2,12 @@ package com.mctutor.client.engine;
 
 import com.mctutor.client.context.ContextSerializer;
 import com.mctutor.client.context.GameContext;
+import com.mctutor.client.context.InventoryEntry;
 import com.mctutor.client.context.activity.ActivitySummary;
+import com.mctutor.client.context.blockentity.BlockEntitySnapshot;
+import com.mctutor.client.context.blockentity.ContentsState;
+import com.mojang.logging.LogUtils;
+import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +19,8 @@ import java.util.stream.Collectors;
  */
 public final class PromptBuilder
 {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
     private static final String SYSTEM_MESSAGE =
             "You are MCTutor, an in-game Minecraft tutor. "
                     + "CRITICAL language rule: reply in the exact same language as the text "
@@ -29,6 +36,18 @@ public final class PromptBuilder
                     + "Be concise and give actionable guidance. "
                     + "Do not invent exact mod-specific facts such as recipes or progression gates. "
                     + "When evidence is missing, clearly state uncertainty.";
+
+    /**
+     * Prompt-side budget, independent from the collection-layer hard limits in
+     * {@code docs/contract.md}. The collection caps bound payload size; these caps
+     * bound token cost, and are intentionally tighter.
+     */
+    private static final int MAX_BLOCK_ENTITIES = 8;
+    private static final int MAX_CONTENT_STACKS_PER_BLOCK_ENTITY = 4;
+    private static final int MAX_ADVANCEMENTS = 30;
+    private static final int MAX_CONTEXT_SECTION_CHARS = 4000;
+
+    private static final String TRUNCATION_MARKER = "\n…truncated (prompt context budget reached)";
 
     private PromptBuilder()
     {
@@ -48,13 +67,11 @@ public final class PromptBuilder
         Objects.requireNonNull(context, "context");
         List<PromptEvidence> evidenceList = evidence == null ? List.of() : List.copyOf(evidence);
 
-        String contextJson = ContextSerializer.serialize(context);
-        String activitiesText = formatActivities(context.activities());
+        String contextSection = buildContextSection(context);
         String evidenceText = formatEvidence(evidenceList);
 
         String userMessage = "Player question:\n" + question
-                + "\n\nRecent activities:\n" + activitiesText
-                + "\n\nCurrent game context (JSON):\n" + contextJson
+                + "\n\n" + contextSection
                 + "\n\nRetrieved evidence:\n" + evidenceText
                 + "\n\nLanguage reminder: answer only in the same language as the player question above.";
 
@@ -68,6 +85,69 @@ public final class PromptBuilder
     public static List<ChatMessage> buildMessages(String question, GameContext context)
     {
         return buildMessages(question, context, List.of());
+    }
+
+    /**
+     * Assembles the labeled context sections and applies the final character budget.
+     * Only core player state stays as JSON; the bulky lists are rendered as prose.
+     */
+    private static String buildContextSection(GameContext context)
+    {
+        String core = "Current game context (JSON, core player state):\n"
+                + ContextSerializer.serializeCore(context);
+        String activities = "Recent activities:\n" + formatActivities(context.activities());
+        String blockEntities = "Nearby block entities:\n" + formatBlockEntities(context.nearbyBlockEntities());
+        String advancements = "Completed advancements:\n" + formatAdvancements(context.advancements());
+
+        String section = String.join("\n\n", core, activities, blockEntities, advancements);
+        logSectionSizes(core, activities, blockEntities, advancements, section);
+        return truncate(section, MAX_CONTEXT_SECTION_CHARS);
+    }
+
+    /**
+     * Per-section character usage, so budget pressure is visible before it turns into
+     * truncation. Runs on every prompt build; DEBUG keeps it out of release logs.
+     */
+    private static void logSectionSizes(
+            String core,
+            String activities,
+            String blockEntities,
+            String advancements,
+            String section)
+    {
+        if (!LOGGER.isDebugEnabled())
+        {
+            return;
+        }
+        LOGGER.debug(
+                "prompt context budget: {}/{} chars ({}%) — core={} activities={} blockEntities={} advancements={}",
+                section.length(),
+                MAX_CONTEXT_SECTION_CHARS,
+                section.length() * 100 / MAX_CONTEXT_SECTION_CHARS,
+                core.length(),
+                activities.length(),
+                blockEntities.length(),
+                advancements.length());
+    }
+
+    /**
+     * Clipping drops the trailing sections, so it silently removes whole categories of
+     * context. Warn rather than fail: a shorter prompt still answers, but the operator
+     * needs to know the budget is too small for this world.
+     */
+    private static String truncate(String text, int maxChars)
+    {
+        if (text.length() <= maxChars)
+        {
+            return text;
+        }
+        LOGGER.warn(
+                "prompt context truncated: {} chars exceeds the {} char budget by {}; "
+                        + "trailing sections were dropped",
+                text.length(),
+                maxChars,
+                text.length() - maxChars);
+        return text.substring(0, maxChars) + TRUNCATION_MARKER;
     }
 
     static String formatActivities(ActivitySummary activities)
@@ -97,6 +177,131 @@ public final class PromptBuilder
                     .append(" (")
                     .append(typeSummary.totalCount())
                     .append(" total)");
+        }
+        return lines.toString();
+    }
+
+    /**
+     * Renders nearby block entities as short lines, nearest first.
+     * States how many entries were dropped so the model knows the view is partial.
+     *
+     * <p>The observability caveat is stated once in the header; each entry only carries the
+     * cheap {@code [contents unknown]} marker, so many unsynced containers cost few tokens.
+     */
+    static String formatBlockEntities(List<BlockEntitySnapshot> blockEntities)
+    {
+        if (blockEntities == null || blockEntities.isEmpty())
+        {
+            return "No block entities detected near the player.";
+        }
+
+        int shown = Math.min(MAX_BLOCK_ENTITIES, blockEntities.size());
+        StringBuilder lines = new StringBuilder();
+        lines.append("Nearby block entities (showing ")
+                .append(shown)
+                .append(" of ")
+                .append(blockEntities.size())
+                .append("):")
+                .append("\nNote: container inventories are usually not sent to the client. ")
+                .append("[contents unknown] means the contents were never observed, ")
+                .append("not that the container is empty. Observed contents carry the age of the ")
+                .append("observation and may be out of date.");
+
+        for (BlockEntitySnapshot snapshot : blockEntities.subList(0, shown))
+        {
+            lines.append("\n- ")
+                    .append(snapshot.type())
+                    .append(" at (")
+                    .append(snapshot.x())
+                    .append(", ")
+                    .append(snapshot.y())
+                    .append(", ")
+                    .append(snapshot.z())
+                    .append("): ")
+                    .append(snapshot.summary())
+                    .append(" [")
+                    .append(formatContentsState(snapshot))
+                    .append("]");
+        }
+
+        int omitted = blockEntities.size() - shown;
+        if (omitted > 0)
+        {
+            lines.append("\n(+").append(omitted).append(" more nearby block entities omitted)");
+        }
+        return lines.toString();
+    }
+
+    /**
+     * Maps one snapshot to the bracketed marker. Observed contents are stamped with their age
+     * so the model can discount stale readings; an empty observation means genuinely empty.
+     */
+    private static String formatContentsState(BlockEntitySnapshot snapshot)
+    {
+        if (snapshot.contentsState() != ContentsState.OBSERVED)
+        {
+            return "contents unknown";
+        }
+
+        String contents = formatContents(snapshot.contents());
+        String observed = contents.isEmpty() ? "empty" : contents;
+        return observed + ", seen " + formatAge(snapshot.observedAgeMillis());
+    }
+
+    private static String formatAge(long ageMillis)
+    {
+        long seconds = ageMillis / 1000L;
+        if (seconds <= 0)
+        {
+            return "just now";
+        }
+        if (seconds < 60)
+        {
+            return seconds + "s ago";
+        }
+        return seconds / 60L + "m ago";
+    }
+
+    private static String formatContents(List<InventoryEntry> contents)
+    {
+        if (contents == null || contents.isEmpty())
+        {
+            return "";
+        }
+
+        int shown = Math.min(MAX_CONTENT_STACKS_PER_BLOCK_ENTITY, contents.size());
+        String stacks = contents.subList(0, shown).stream()
+                .map(entry -> entry.item() + " x" + entry.count())
+                .collect(Collectors.joining(", "));
+
+        int omitted = contents.size() - shown;
+        return omitted > 0 ? stacks + ", +" + omitted + " more stacks omitted" : stacks;
+    }
+
+    /**
+     * Renders completed advancement ids as one comma-separated block,
+     * stating how many ids were omitted when the budget clips the list.
+     */
+    static String formatAdvancements(List<String> advancements)
+    {
+        if (advancements == null || advancements.isEmpty())
+        {
+            return "No completed advancements reported.";
+        }
+
+        int shown = Math.min(MAX_ADVANCEMENTS, advancements.size());
+        StringBuilder lines = new StringBuilder();
+        lines.append("Completed advancements (showing ")
+                .append(shown)
+                .append(" of ")
+                .append(advancements.size())
+                .append("):\n")
+                .append(String.join(", ", advancements.subList(0, shown)));
+
+        int omitted = advancements.size() - shown;
+        if (omitted > 0)
+        {
+            lines.append("\n(+").append(omitted).append(" more advancements omitted)");
         }
         return lines.toString();
     }

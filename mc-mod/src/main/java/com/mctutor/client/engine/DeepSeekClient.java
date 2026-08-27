@@ -6,6 +6,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.mctutor.client.engine.tool.LlmTool;
+import com.mctutor.client.engine.tool.ToolCall;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -43,11 +46,20 @@ public final class DeepSeekClient
     }
 
     /**
-     * Calls DeepSeek and returns the assistant message content (trimmed).
+     * Runs one round of the conversation.
+     *
+     * <p>An empty {@code tools} list omits the tool definitions from the request entirely, which
+     * is how the caller forces a final answer once the budget is spent: cheaper than sending the
+     * definitions alongside {@code tool_choice: "none"}, and it leaves the model no opening to
+     * ask for a tool it cannot have.
+     *
+     * @param messages full history, including any earlier tool requests and results
+     * @param tools    tools the model may call this round; empty to demand a direct answer
      */
-    public CompletableFuture<String> generate(List<ChatMessage> messages)
+    public CompletableFuture<LlmTurn> complete(List<ChatMessage> messages, List<LlmTool> tools)
     {
         Objects.requireNonNull(messages, "messages");
+        Objects.requireNonNull(tools, "tools");
         if (messages.isEmpty())
         {
             return CompletableFuture.failedFuture(
@@ -63,7 +75,7 @@ public final class DeepSeekClient
         }
 
         URI uri = URI.create(trimTrailingSlash(config.baseUrl()) + "/chat/completions");
-        String body = GSON.toJson(buildRequestBody(messages));
+        String body = GSON.toJson(buildRequestBody(messages, tools));
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(uri)
@@ -82,7 +94,7 @@ public final class DeepSeekClient
                 });
     }
 
-    private JsonObject buildRequestBody(List<ChatMessage> messages)
+    private JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
     {
         JsonObject root = new JsonObject();
         root.addProperty("model", config.model());
@@ -91,16 +103,66 @@ public final class DeepSeekClient
         JsonArray messageArray = new JsonArray();
         for (ChatMessage message : messages)
         {
-            JsonObject item = new JsonObject();
-            item.addProperty("role", message.role());
-            item.addProperty("content", message.content());
-            messageArray.add(item);
+            messageArray.add(serializeMessage(message));
         }
         root.add("messages", messageArray);
+
+        if (!tools.isEmpty())
+        {
+            root.add("tools", serializeTools(tools));
+            root.addProperty("tool_choice", "auto");
+        }
         return root;
     }
 
-    private static String parseResponse(HttpResponse<String> response)
+    private static JsonObject serializeMessage(ChatMessage message)
+    {
+        JsonObject item = new JsonObject();
+        item.addProperty("role", message.role());
+        item.addProperty("content", message.content());
+        if (message.toolCallId() != null)
+        {
+            item.addProperty("tool_call_id", message.toolCallId());
+        }
+        if (!message.toolCalls().isEmpty())
+        {
+            JsonArray calls = new JsonArray();
+            for (ToolCall call : message.toolCalls())
+            {
+                JsonObject function = new JsonObject();
+                function.addProperty("name", call.name());
+                function.addProperty("arguments", call.rawArguments());
+
+                JsonObject entry = new JsonObject();
+                entry.addProperty("id", call.id());
+                entry.addProperty("type", "function");
+                entry.add("function", function);
+                calls.add(entry);
+            }
+            item.add("tool_calls", calls);
+        }
+        return item;
+    }
+
+    private static JsonArray serializeTools(List<LlmTool> tools)
+    {
+        JsonArray array = new JsonArray();
+        for (LlmTool tool : tools)
+        {
+            JsonObject function = new JsonObject();
+            function.addProperty("name", tool.name());
+            function.addProperty("description", tool.description());
+            function.add("parameters", tool.parametersSchema());
+
+            JsonObject entry = new JsonObject();
+            entry.addProperty("type", "function");
+            entry.add("function", function);
+            array.add(entry);
+        }
+        return array;
+    }
+
+    private static LlmTurn parseResponse(HttpResponse<String> response)
     {
         int status = response.statusCode();
         String body = response.body();
@@ -124,17 +186,20 @@ public final class DeepSeekClient
             }
             JsonObject first = choices.get(0).getAsJsonObject();
             JsonObject message = first.getAsJsonObject("message");
-            JsonElement contentElement = message.get("content");
-            if (contentElement == null || !contentElement.isJsonPrimitive())
+            if (message == null)
             {
                 throw new DeepSeekException("DeepSeek returned an invalid response");
             }
-            String content = contentElement.getAsString();
-            if (content == null || content.isBlank())
+
+            String content = optString(message, "content");
+            List<ToolCall> toolCalls = parseToolCalls(message.getAsJsonArray("tool_calls"));
+
+            // Blank content is legitimate when the model asked for tools instead of answering.
+            if ((content == null || content.isBlank()) && toolCalls.isEmpty())
             {
                 throw new DeepSeekException("DeepSeek returned an empty answer");
             }
-            return content.strip();
+            return new LlmTurn(content, toolCalls);
         }
         catch (DeepSeekException error)
         {
@@ -144,6 +209,50 @@ public final class DeepSeekClient
         {
             throw new DeepSeekException("DeepSeek returned an invalid response", error);
         }
+    }
+
+    /**
+     * Skips entries missing an id or a function name rather than failing the round: a partially
+     * malformed batch still leaves the usable calls, and the model can recover from the rest.
+     */
+    private static List<ToolCall> parseToolCalls(JsonArray toolCalls)
+    {
+        if (toolCalls == null || toolCalls.isEmpty())
+        {
+            return List.of();
+        }
+        List<ToolCall> parsed = new ArrayList<>(toolCalls.size());
+        for (JsonElement element : toolCalls)
+        {
+            if (!element.isJsonObject())
+            {
+                continue;
+            }
+            JsonObject call = element.getAsJsonObject();
+            JsonObject function = call.getAsJsonObject("function");
+            if (function == null)
+            {
+                continue;
+            }
+            String id = optString(call, "id");
+            String name = optString(function, "name");
+            if (id == null || id.isBlank() || name == null || name.isBlank())
+            {
+                continue;
+            }
+            parsed.add(new ToolCall(id, name, optString(function, "arguments")));
+        }
+        return List.copyOf(parsed);
+    }
+
+    private static String optString(JsonObject owner, String key)
+    {
+        JsonElement element = owner.get(key);
+        if (element == null || !element.isJsonPrimitive())
+        {
+            return null;
+        }
+        return element.getAsString();
     }
 
     private static DeepSeekException unwrapAndMap(Throwable error)

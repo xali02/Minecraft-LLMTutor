@@ -21,7 +21,7 @@ public final class PromptBuilder
 {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final String SYSTEM_MESSAGE =
+    private static final String SYSTEM_BASE =
             "You are MCTutor, an in-game Minecraft tutor. "
                     + "CRITICAL language rule: reply in the exact same language as the text "
                     + "under \"Player question\" in the user message. "
@@ -34,8 +34,32 @@ public final class PromptBuilder
                     + "of what the player has been doing recently—prefer them over inventory alone "
                     + "when inferring current goals. "
                     + "Be concise and give actionable guidance. "
-                    + "Do not invent exact mod-specific facts such as recipes or progression gates. "
-                    + "When evidence is missing, clearly state uncertainty.";
+                    + "Do not invent exact mod-specific facts such as recipes or progression gates.";
+
+    /**
+     * The mandate to look things up. Stated as a prohibition on answering from memory rather
+     * than a suggestion, because a confident model will otherwise skip the lookup. Also covers
+     * what to do when a lookup fails, since that is where the model is most tempted to guess.
+     */
+    private static final String KNOWLEDGE_CURRENT =
+            "Tools are available that read the recipes, materials, and crafting chains of the exact "
+                    + "modpack this player is running. You MUST call them before stating any "
+                    + "specific recipe, ingredient, or material requirement. Modpacks routinely "
+                    + "replace vanilla recipes, so your own knowledge is not a valid source for "
+                    + "this modpack; do not answer a crafting or material question from memory even "
+                    + "when you are confident. If a lookup reports an unknown id, fix the id and "
+                    + "look it up again rather than guessing. If a lookup reports that an item has "
+                    + "no recipe, tell the player that instead of inventing one.";
+
+    private static final String KNOWLEDGE_STALE_CAVEAT =
+            "The data behind those tools was captured from a different set of mods and could not be "
+                    + "refreshed, so treat what they return as probably rather than certainly "
+                    + "correct, and say so when you rely on it.";
+
+    private static final String KNOWLEDGE_UNAVAILABLE =
+            "No modpack data is available for this question, so you cannot verify recipes. When a "
+                    + "specific recipe, ingredient, or material requirement is needed, say plainly "
+                    + "that you cannot confirm it for this modpack rather than guessing.";
 
     /**
      * Prompt-side budget, independent from the collection-layer hard limits in
@@ -54,17 +78,20 @@ public final class PromptBuilder
     }
 
     /**
-     * @param question player question; must not be null
-     * @param context  game snapshot; must not be null
-     * @param evidence optional retrieved evidence; null treated as empty
+     * @param question  player question; must not be null
+     * @param context   game snapshot; must not be null
+     * @param evidence  optional retrieved evidence; null treated as empty
+     * @param knowledge what the prompt may promise about modpack lookups
      */
     public static List<ChatMessage> buildMessages(
             String question,
             GameContext context,
-            List<PromptEvidence> evidence)
+            List<PromptEvidence> evidence,
+            KnowledgeState knowledge)
     {
         Objects.requireNonNull(question, "question");
         Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(knowledge, "knowledge");
         List<PromptEvidence> evidenceList = evidence == null ? List.of() : List.copyOf(evidence);
 
         String contextSection = buildContextSection(context);
@@ -76,15 +103,34 @@ public final class PromptBuilder
                 + "\n\nLanguage reminder: answer only in the same language as the player question above.";
 
         List<ChatMessage> messages = new ArrayList<>(2);
-        messages.add(new ChatMessage("system", SYSTEM_MESSAGE));
-        messages.add(new ChatMessage("user", userMessage));
+        messages.add(ChatMessage.system(systemMessage(knowledge)));
+        messages.add(ChatMessage.user(userMessage));
         return List.copyOf(messages);
+    }
+
+    /** Convenience overload for callers with no modpack knowledge to offer. */
+    public static List<ChatMessage> buildMessages(
+            String question,
+            GameContext context,
+            List<PromptEvidence> evidence)
+    {
+        return buildMessages(question, context, evidence, KnowledgeState.UNAVAILABLE);
     }
 
     /** Convenience overload with no retrieved evidence. */
     public static List<ChatMessage> buildMessages(String question, GameContext context)
     {
-        return buildMessages(question, context, List.of());
+        return buildMessages(question, context, List.of(), KnowledgeState.UNAVAILABLE);
+    }
+
+    private static String systemMessage(KnowledgeState knowledge)
+    {
+        return SYSTEM_BASE + " " + switch (knowledge)
+        {
+            case CURRENT -> KNOWLEDGE_CURRENT;
+            case STALE -> KNOWLEDGE_CURRENT + " " + KNOWLEDGE_STALE_CAVEAT;
+            case UNAVAILABLE -> KNOWLEDGE_UNAVAILABLE;
+        };
     }
 
     /**

@@ -1,0 +1,90 @@
+package com.mctutor.agent.command;
+
+import com.mctutor.MCTutorMod;
+import com.mctutor.agent.AgentRegistry;
+import com.mctutor.agent.entity.CompanionEntity;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+import java.util.List;
+import java.util.Optional;
+
+/** Server-side {@code /companion} command tree. Runs on the server thread. */
+@Mod.EventBusSubscriber(modid = MCTutorMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+public final class CompanionCommands
+{
+    private CompanionCommands()
+    {
+    }
+
+    @SubscribeEvent
+    public static void onRegister(RegisterCommandsEvent event)
+    {
+        register(event.getDispatcher());
+    }
+
+    private static void register(CommandDispatcher<CommandSourceStack> dispatcher)
+    {
+        dispatcher.register(Commands.literal("companion")
+                .then(Commands.literal("summon").executes(CompanionCommands::summon))
+                .then(Commands.literal("dismiss").executes(CompanionCommands::dismiss)));
+    }
+
+    /** The player's companion in the player's current level, if one exists. */
+    public static Optional<CompanionEntity> findCompanion(ServerPlayer player)
+    {
+        ServerLevel level = player.serverLevel();
+        List<? extends CompanionEntity> mine = level.getEntities(AgentRegistry.COMPANION.get(),
+                companion -> companion.isAlive() && companion.ownerId().map(player.getUUID()::equals).orElse(false));
+        return mine.stream().<CompanionEntity>map(c -> c).min((a, b) -> Double.compare(a.distanceToSqr(player), b.distanceToSqr(player)));
+    }
+
+    public static CompanionEntity requireCompanion(CommandContext<CommandSourceStack> context)
+            throws CommandSyntaxException
+    {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        return findCompanion(player).orElseThrow(() -> new CommandSyntaxException(null,
+                Component.literal("You have no companion here. Use /companion summon.")));
+    }
+
+    private static int summon(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        Optional<CompanionEntity> existing = findCompanion(player);
+        if (existing.isPresent())
+        {
+            existing.get().teleportTo(player.getX(), player.getY(), player.getZ());
+            context.getSource().sendSuccess(() -> Component.literal("Companion teleported to you."), false);
+            return 1;
+        }
+        CompanionEntity companion = AgentRegistry.COMPANION.get().spawn(player.serverLevel(),
+                player.blockPosition(), MobSpawnType.COMMAND);
+        if (companion == null)
+        {
+            context.getSource().sendFailure(Component.literal("Could not spawn the companion here."));
+            return 0;
+        }
+        companion.setOwner(player);
+        companion.setCustomName(Component.literal(player.getGameProfile().getName() + "'s Companion"));
+        context.getSource().sendSuccess(() -> Component.literal("Companion summoned."), false);
+        return 1;
+    }
+
+    private static int dismiss(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        CompanionEntity companion = requireCompanion(context);
+        companion.discard();
+        context.getSource().sendSuccess(() -> Component.literal("Companion dismissed."), false);
+        return 1;
+    }
+}

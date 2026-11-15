@@ -8,6 +8,12 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.core.BlockPos;
+import com.mctutor.agent.skill.Skill;
+import com.mctutor.agent.skill.movement.FollowEntitySkill;
+import com.mctutor.agent.skill.movement.MoveToSkill;
+import com.mctutor.agent.skill.movement.SimpleMovementSkills;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,7 +43,12 @@ public final class CompanionCommands
     {
         dispatcher.register(Commands.literal("companion")
                 .then(Commands.literal("summon").executes(CompanionCommands::summon))
-                .then(Commands.literal("dismiss").executes(CompanionCommands::dismiss)));
+                .then(Commands.literal("dismiss").executes(CompanionCommands::dismiss))
+                .then(Commands.literal("follow").executes(CompanionCommands::follow))
+                .then(Commands.literal("come").executes(CompanionCommands::come))
+                .then(Commands.literal("stop").executes(CompanionCommands::stop))
+                .then(Commands.literal("goto").then(Commands.argument("pos", BlockPosArgument.blockPos())
+                        .executes(CompanionCommands::goTo))));
     }
 
     /** The player's companion in the player's current level, if one exists. */
@@ -85,6 +96,45 @@ public final class CompanionCommands
         CompanionEntity companion = requireCompanion(context);
         companion.discard();
         context.getSource().sendSuccess(() -> Component.literal("Companion dismissed."), false);
+        return 1;
+    }
+
+    /** Runs a skill on the companion and reports its verified result to the command source. */
+    static void runAndReport(CommandSourceStack source, CompanionEntity companion, Skill skill)
+    {
+        companion.brain().runSkill(skill, result -> source.sendSystemMessage(
+                Component.literal("[" + skill.name() + "] " + result)));
+    }
+
+    private static int follow(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        CompanionEntity companion = requireCompanion(context);
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        runAndReport(context.getSource(), companion, new FollowEntitySkill(player, 3.0, false));
+        context.getSource().sendSuccess(() -> Component.literal("Following you."), false);
+        return 1;
+    }
+
+    private static int come(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        CompanionEntity companion = requireCompanion(context);
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        runAndReport(context.getSource(), companion, new FollowEntitySkill(player, 2.5, true));
+        return 1;
+    }
+
+    private static int stop(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        CompanionEntity companion = requireCompanion(context);
+        runAndReport(context.getSource(), companion, SimpleMovementSkills.stop());
+        return 1;
+    }
+
+    private static int goTo(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
+    {
+        CompanionEntity companion = requireCompanion(context);
+        BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
+        runAndReport(context.getSource(), companion, MoveToSkill.toPosition(pos));
         return 1;
     }
 }

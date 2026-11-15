@@ -26,14 +26,14 @@ public final class CompanionGameTests
 
     public static CompanionEntity spawnCompanion(GameTestHelper helper, BlockPos relative)
     {
-        return helper.spawn(AgentRegistry.COMPANION.get(), relative);
+        return TestSpawns.companion(helper, relative);
     }
 
     @GameTest(template = ARENA)
     public static void companionPicksUpDroppedItem(GameTestHelper helper)
     {
-        CompanionEntity companion = spawnCompanion(helper, new BlockPos(8, 1, 8));
-        Vec3 at = helper.absoluteVec(new Vec3(8.5, 1.2, 8.5));
+        CompanionEntity companion = spawnCompanion(helper, new BlockPos(8, 2, 8));
+        Vec3 at = TestSpawns.feetAt(helper, new BlockPos(8, 2, 8)).add(0, 0.2, 0);
         ItemEntity drop = new ItemEntity(helper.getLevel(), at.x, at.y, at.z,
                 new ItemStack(Items.COBBLESTONE, 5));
         drop.setPickUpDelay(0);

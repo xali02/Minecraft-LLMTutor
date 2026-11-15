@@ -1,6 +1,8 @@
 package com.mctutor.agent.entity;
 
+import com.mctutor.agent.AgentBrain;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -34,6 +36,7 @@ public class CompanionEntity extends PathfinderMob
 
     private final SimpleContainer backpack = new SimpleContainer(BACKPACK_SIZE);
     private UUID ownerId;
+    private AgentBrain brain;
 
     public CompanionEntity(EntityType<? extends CompanionEntity> type, Level level)
     {
@@ -54,6 +57,42 @@ public class CompanionEntity extends PathfinderMob
                 .add(Attributes.MOVEMENT_SPEED, 0.3)
                 .add(Attributes.ATTACK_DAMAGE, 1.0)
                 .add(Attributes.FOLLOW_RANGE, 48.0);
+    }
+
+    /** Server-side agent state; created lazily so the client never builds one. */
+    public AgentBrain brain()
+    {
+        if (brain == null)
+        {
+            if (level().isClientSide)
+            {
+                throw new IllegalStateException("the agent brain only exists on the server");
+            }
+            brain = new AgentBrain(this);
+        }
+        return brain;
+    }
+
+    @Override
+    protected void customServerAiStep()
+    {
+        super.customServerAiStep();
+        if (isInWater() && getFluidHeight(FluidTags.WATER) > getFluidJumpThreshold())
+        {
+            getJumpControl().jump();
+        }
+        brain().tick();
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount)
+    {
+        boolean hurt = super.hurt(source, amount);
+        if (hurt && !level().isClientSide)
+        {
+            brain().context().observer().invalidateEntities();
+        }
+        return hurt;
     }
 
     public SimpleContainer backpack()

@@ -78,7 +78,8 @@ public final class PlaceBlockSkill implements Skill
         {
             return SkillResult.failure(FailureReason.INVALID_TARGET, "nothing to attach to at " + pos.toShortString());
         }
-        approach = MoveToSkill.toBlock(pos);
+        // Walk to the column at our own height: blocks above head height (roofs) are reached from below.
+        approach = new MoveToSkill(new BlockPos(pos.getX(), Math.min(pos.getY(), context.companion().getBlockY()), pos.getZ()), 3.0, false);
         return SkillResult.running();
     }
 
@@ -119,6 +120,15 @@ public final class PlaceBlockSkill implements Skill
         }
         context.companion().swing(InteractionHand.MAIN_HAND);
         context.level().setBlock(pos, desired, Block.UPDATE_ALL);
+        if (desired.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && desired.getValue(net.minecraft.world.level.block.DoorBlock.HALF)
+                == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER
+                && context.level().getBlockState(pos.above()).canBeReplaced())
+        {
+            // A door item places both halves.
+            context.level().setBlock(pos.above(), desired.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), Block.UPDATE_ALL);
+        }
         BlockState placed = context.level().getBlockState(pos);
         if (!placed.is(desired.getBlock()))
         {

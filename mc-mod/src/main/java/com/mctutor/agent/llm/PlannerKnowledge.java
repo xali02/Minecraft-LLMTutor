@@ -61,6 +61,10 @@ public final class PlannerKnowledge
         {
             facts.add("[kb] " + hit.doc().text());
         }
+        // Places the companion remembers (home, built structures) so goals like "go home" resolve.
+        com.mctutor.agent.memory.MemoryStore.of(context.companion()).places().forEach((name, place) ->
+                facts.add("known place " + name + ": " + place.x() + " " + place.y() + " " + place.z()
+                        + (place.note() == null || place.note().isBlank() ? "" : " (" + place.note() + ")")));
         return String.join("\n", facts);
     }
 

@@ -68,7 +68,15 @@ public final class BuildCommands
                     return new BuildSkill(blueprint, origin, false);
                 })
                 .orElseGet(() -> failing("no flat free site within 12 blocks")));
-        return new AgentTask("build " + blueprint.name(), AgentTask.PRIORITY_NORMAL, List.of(prepare, build), null, 0);
+        return new AgentTask("build " + blueprint.name(), AgentTask.PRIORITY_NORMAL, List.of(prepare, build), null, 0)
+                .onFinished(done ->
+                {
+                    Built built = LAST_BUILT.get(companion.getUUID());
+                    if (done.state() == AgentTask.State.COMPLETED && built != null)
+                    {
+                        com.mctutor.agent.memory.MemoryStore.recordPlace(companion, built.blueprint().name(), built.origin(), "built by me");
+                    }
+                });
     }
 
     private static int house(CommandContext<CommandSourceStack> context, int w, int d, int h) throws CommandSyntaxException

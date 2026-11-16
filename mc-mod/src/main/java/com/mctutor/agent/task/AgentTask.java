@@ -81,7 +81,8 @@ public final class AgentTask
 
     public AgentTask onFinished(Consumer<AgentTask> callback)
     {
-        this.onFinished = Objects.requireNonNull(callback);
+        // Callbacks chain, so a command reporter and the memory recorder can both listen.
+        this.onFinished = this.onFinished.andThen(Objects.requireNonNull(callback));
         return this;
     }
 

@@ -26,6 +26,7 @@ public final class AgentBrain
         this.context = new AgentContext(companion, new WorldObserver(companion));
         this.tasks = new TaskManager(context, runner);
         this.threats = new ThreatMonitor(context, tasks);
+        this.tasks.setFinishedListener(task -> com.mctutor.agent.memory.MemoryStore.recordTask(companion, task));
     }
 
     public ThreatMonitor threats()

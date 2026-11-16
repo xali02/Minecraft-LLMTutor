@@ -48,8 +48,17 @@ public final class TaskManager
         return List.copyOf(suspended);
     }
 
+    private java.util.function.Consumer<AgentTask> finishedListener = t -> { };
+
+    /** Called once for every task that finishes, after its own callbacks. */
+    public void setFinishedListener(java.util.function.Consumer<AgentTask> listener)
+    {
+        this.finishedListener = java.util.Objects.requireNonNull(listener);
+    }
+
     public void submit(AgentTask task)
     {
+        task.onFinished(done -> finishedListener.accept(done));
         LOGGER.info("Companion {} task submitted: {}", context.companion().getId(), task.describe());
         if (active == null)
         {

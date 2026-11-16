@@ -90,6 +90,20 @@ public final class TerrainRisk
         return new Assessment(Level.SAFE, "");
     }
 
+    /**
+     * Largest height lost between consecutive path nodes. A step down of 2 or more cannot be
+     * walked back up without building, so exploration treats it as a one-way drop.
+     */
+    public static int maxStepDown(Path path)
+    {
+        int worst = 0;
+        for (int i = 1; i < path.getNodeCount(); i++)
+        {
+            worst = Math.max(worst, path.getNode(i - 1).y - path.getNode(i).y);
+        }
+        return worst;
+    }
+
     /** Number of non-solid blocks directly under {@code feet} (0 when standing on something). */
     public static int dropBelow(BlockGetter level, BlockPos feet)
     {

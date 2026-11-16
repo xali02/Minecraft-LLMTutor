@@ -37,6 +37,8 @@ public final class GatherBlocksSkill implements Skill
     private com.mctutor.agent.skill.Skill helper;
     private boolean explored;
     private boolean triedRoom;
+    private BlockPos hinted;
+    private String lastFailure = "";
 
     public GatherBlocksSkill(BlockMatcher matcher, int count, int radius)
     {
@@ -101,6 +103,10 @@ public final class GatherBlocksSkill implements Skill
                 return SkillResult.failure(result.reason(), result.message() + "; mined " + mined + "/" + count
                         + ", collected " + collectedText());
             }
+            if (finished instanceof com.mctutor.agent.skill.explore.ExploreSkill explore)
+            {
+                hinted = explore.found().orElse(null);
+            }
             if (finished instanceof com.mctutor.agent.skill.inventory.MakeRoomSkill)
             {
                 skip.clear();
@@ -112,6 +118,15 @@ public final class GatherBlocksSkill implements Skill
             if (mined >= count)
             {
                 return SkillResult.success("mined " + mined + "x " + matcher.label() + ", collected " + collectedText());
+            }
+            if (hinted != null && matcher.test(context.level().getBlockState(hinted)) && !skip.contains(hinted))
+            {
+                // Exploration saw this block from further away than our own search radius.
+                BlockPos target = hinted;
+                hinted = null;
+                current = new MineBlockSkill(target);
+                SkillResult first = current.start(context);
+                return first.isTerminal() ? onMineDone(context, first) : SkillResult.running();
             }
             Optional<BlockPos> next = context.observer().findNearestBlock("gather:" + matcher.label(),
                     state -> matcher.test(state), radius)
@@ -125,12 +140,13 @@ public final class GatherBlocksSkill implements Skill
             {
                 explored = true;
                 return startHelper(context, new com.mctutor.agent.skill.explore.ExploreSkill(matcher, matcher.label(),
-                        exploreDistance, Math.min(radius, 16)));
+                        exploreDistance, 16));
             }
             if (next.isEmpty())
             {
                 return SkillResult.failure(FailureReason.NOT_FOUND, "no more " + matcher.label() + " within "
-                        + radius + " blocks; mined " + mined + "/" + count + ", collected " + collectedText());
+                        + radius + " blocks; mined " + mined + "/" + count + ", collected " + collectedText()
+                        + (lastFailure.isEmpty() ? "" : "; last failure: " + lastFailure));
             }
             current = new MineBlockSkill(next.get());
             SkillResult first = current.start(context);
@@ -161,6 +177,7 @@ public final class GatherBlocksSkill implements Skill
         {
             mined++; // the block is gone even though its drops were not all collected
         }
+        lastFailure = result.toString();
         BlockPos failedAt = done.pos();
         if (failedAt != null)
         {

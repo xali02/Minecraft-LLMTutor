@@ -30,7 +30,8 @@ public final class WorldObserver
     private static final int BLOCK_CACHE_TTL = 200;
 
     private final CompanionEntity companion;
-    private long lastEntityScan = Long.MIN_VALUE;
+    private long lastEntityScan;
+    private boolean entitiesDirty = true;
     private List<LivingEntity> nearbyLiving = List.of();
     private final Map<String, CachedBlock> blockCache = new HashMap<>();
     private final List<BlockPos> knownHazards = new ArrayList<>();
@@ -47,9 +48,10 @@ public final class WorldObserver
     public void tick()
     {
         long now = companion.level().getGameTime();
-        if (now - lastEntityScan >= ENTITY_REFRESH_TICKS)
+        if (entitiesDirty || now - lastEntityScan >= ENTITY_REFRESH_TICKS)
         {
             lastEntityScan = now;
+            entitiesDirty = false;
             AABB box = companion.getBoundingBox().inflate(ENTITY_RADIUS);
             nearbyLiving = companion.level().getEntitiesOfClass(LivingEntity.class, box,
                     entity -> entity != companion && entity.isAlive());
@@ -59,7 +61,7 @@ public final class WorldObserver
     /** Forces the next {@link #tick} to rescan entities (event-driven refresh, e.g. on damage). */
     public void invalidateEntities()
     {
-        lastEntityScan = Long.MIN_VALUE;
+        entitiesDirty = true;
     }
 
     public List<LivingEntity> nearbyLiving()

@@ -6,7 +6,7 @@ import com.mctutor.agent.skill.FailureReason;
 import com.mctutor.agent.skill.Skill;
 import com.mctutor.agent.skill.SkillResult;
 import com.mctutor.agent.skill.block.MineBlockSkill;
-import com.mctutor.agent.skill.movement.MoveToSkill;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
@@ -26,7 +26,9 @@ public final class DigDownSkill implements Skill
     private final Direction direction;
     private final Deque<BlockPos> toMine = new ArrayDeque<>();
     private MineBlockSkill mining;
-    private MoveToSkill stepping;
+    private static final int STEP_TICKS = 60;
+    private BlockPos stepTarget;
+    private int stepTicks;
     private BlockPos feet;
     private int steps;
 
@@ -86,19 +88,32 @@ public final class DigDownSkill implements Skill
             }
             return SkillResult.running();
         }
-        if (stepping != null)
+        if (stepTarget != null)
         {
-            SkillResult moved = stepping.tick(context);
-            if (!moved.isTerminal())
+            // A single diagonal step into the freshly cleared stair: steer directly rather than
+            // asking the pathfinder, which can refuse a 1-wide cell right after it is opened.
+            Vec3 centre = Vec3.atBottomCenterOf(stepTarget);
+            Vec3 here = context.companion().position();
+            boolean arrived = Math.abs(here.x - centre.x) < 0.35 && Math.abs(here.z - centre.z) < 0.35
+                    && here.y <= stepTarget.getY() + 0.2;
+            if (!arrived)
             {
+                if (!context.level().getFluidState(stepTarget).isEmpty() || !context.level().getFluidState(stepTarget.above()).isEmpty())
+                {
+                    return SkillResult.failure(FailureReason.HAZARD, "fluid flowed into the staircase at " + stepTarget.toShortString()
+                            + "; stopped at y=" + feet.getY());
+                }
+                if (++stepTicks > STEP_TICKS)
+                {
+                    return SkillResult.failure(FailureReason.UNREACHABLE, "could not step down to " + stepTarget.toShortString()
+                            + " from " + String.format("%.2f, %.2f, %.2f", here.x, here.y, here.z) + "; cells "
+                            + context.level().getBlockState(stepTarget).getBlock() + "/" + context.level().getBlockState(stepTarget.above()).getBlock()
+                            + "/" + context.level().getBlockState(stepTarget.above(2)).getBlock());
+                }
+                context.companion().getMoveControl().setWantedPosition(centre.x, centre.y, centre.z, 1.0);
                 return SkillResult.running();
             }
-            stepping.stop(context);
-            stepping = null;
-            if (!moved.succeeded())
-            {
-                return moved;
-            }
+            stepTarget = null;
             feet = context.companion().blockPosition();
             steps++;
             if (feet.getY() <= targetY)
@@ -146,8 +161,8 @@ public final class DigDownSkill implements Skill
         {
             toMine.add(cell);
         }
-        stepping = new MoveToSkill(nextFeet, 0.6, false);
-        stepping.start(context);
+        stepTarget = nextFeet;
+        stepTicks = 0;
         return SkillResult.running();
     }
 
@@ -157,10 +172,6 @@ public final class DigDownSkill implements Skill
         if (mining != null)
         {
             mining.stop(context);
-        }
-        if (stepping != null)
-        {
-            stepping.stop(context);
         }
     }
 }

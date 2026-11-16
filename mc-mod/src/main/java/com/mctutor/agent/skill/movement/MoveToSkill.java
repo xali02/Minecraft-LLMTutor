@@ -17,11 +17,18 @@ public final class MoveToSkill implements Skill
     private final BlockPos target;
     private final double range;
     private final boolean checkTargetRisk;
-    private final NavigationDriver driver = new NavigationDriver(1.0);
+    private final NavigationDriver driver;
     private int timeout;
 
     public MoveToSkill(BlockPos target, double range, boolean checkTargetRisk)
     {
+        this(target, range, checkTargetRisk, true);
+    }
+
+    /** @param allowOneWayDrops false to refuse paths with a drop that cannot be walked back up */
+    public MoveToSkill(BlockPos target, double range, boolean checkTargetRisk, boolean allowOneWayDrops)
+    {
+        this.driver = new NavigationDriver(1.0, allowOneWayDrops);
         this.target = target.immutable();
         this.range = Math.max(0.5, range);
         this.checkTargetRisk = checkTargetRisk;

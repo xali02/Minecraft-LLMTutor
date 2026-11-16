@@ -41,7 +41,8 @@ public final class ExploreSkill implements Skill
         this.target = target;
         this.label = label;
         this.maxDistance = Math.max(RING_STEP, maxDistance);
-        this.scanRadius = Math.max(4, scanRadius);
+        // Rings are RING_STEP apart; scanning at least 16 blocks makes neighbouring rings overlap.
+        this.scanRadius = Math.max(16, scanRadius);
     }
 
     public Optional<BlockPos> found()
@@ -77,7 +78,7 @@ public final class ExploreSkill implements Skill
                 Optional<BlockPos> spot = standableNear(context, waypoints.get(next++));
                 if (spot.isPresent())
                 {
-                    move = new MoveToSkill(spot.get(), 2.0, true);
+                    move = new MoveToSkill(spot.get(), 2.0, true, false);
                     SkillResult first = move.start(context);
                     if (!first.isTerminal())
                     {

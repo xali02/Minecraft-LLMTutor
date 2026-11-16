@@ -26,10 +26,19 @@ final class NavigationDriver
     private int stuckCount;
     private int noPathCount;
     private int retryAt;
+    private int partialAtEnd;
+
+    private final boolean allowOneWayDrops;
 
     NavigationDriver(double speed)
     {
+        this(speed, true);
+    }
+
+    NavigationDriver(double speed, boolean allowOneWayDrops)
+    {
         this.speed = speed;
+        this.allowOneWayDrops = allowOneWayDrops;
     }
 
     /**
@@ -60,6 +69,26 @@ final class NavigationDriver
                 companion.getNavigation().stop();
                 return SkillResult.failure(FailureReason.HAZARD, "path rejected: " + risk.why());
             }
+            if (!allowOneWayDrops && TerrainRisk.maxStepDown(path) >= 2)
+            {
+                companion.getNavigation().stop();
+                return SkillResult.failure(FailureReason.HAZARD, "path drops " + TerrainRisk.maxStepDown(path)
+                        + " blocks at once and could not be climbed back");
+            }
+            if (!path.canReach() && path.getEndNode() != null
+                    && path.getEndNode().asBlockPos().closerToCenterThan(companion.position(), 1.5))
+            {
+                // Vanilla returned a partial path that ends where we already stand: the goal is
+                // walled off. Give up quickly instead of waiting for the stuck detector.
+                companion.getNavigation().stop();
+                retryAt = ticks + 10;
+                if (++partialAtEnd >= MAX_NO_PATH)
+                {
+                    return SkillResult.failure(FailureReason.UNREACHABLE, "no complete path to " + goal.toShortString()
+                            + "; the best path ends at " + path.getEndNode().asBlockPos().toShortString());
+                }
+                return SkillResult.running();
+            }
             noPathCount = 0;
             lastGoal = goal;
             companion.getNavigation().moveTo(path, speed);
@@ -76,7 +105,8 @@ final class NavigationDriver
                 {
                     companion.getNavigation().stop();
                     return SkillResult.failure(FailureReason.UNREACHABLE,
-                            "stuck " + String.format("%.1f", now) + " blocks from " + goal.toShortString());
+                            "stuck " + String.format("%.1f", now) + " blocks from " + goal.toShortString()
+                                    + " (at " + companion.blockPosition().toShortString() + ")");
                 }
             }
             else

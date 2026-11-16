@@ -33,6 +33,12 @@ public class CompanionEntity extends PathfinderMob
     public static final int BACKPACK_SIZE = 27;
     private static final String TAG_INVENTORY = "Backpack";
     private static final String TAG_OWNER = "Owner";
+    private static final String TAG_SKIN = "Skin";
+    private static final String TAG_SLIM = "Slim";
+    private static final net.minecraft.network.syncher.EntityDataAccessor<String> DATA_SKIN =
+            net.minecraft.network.syncher.SynchedEntityData.defineId(CompanionEntity.class, net.minecraft.network.syncher.EntityDataSerializers.STRING);
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> DATA_SLIM =
+            net.minecraft.network.syncher.SynchedEntityData.defineId(CompanionEntity.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
 
     private final SimpleContainer backpack = new SimpleContainer(BACKPACK_SIZE);
     private UUID ownerId;
@@ -48,6 +54,31 @@ public class CompanionEntity extends PathfinderMob
             ground.setCanOpenDoors(true);
             ground.setCanFloat(true);
         }
+    }
+
+    @Override
+    protected void defineSynchedData()
+    {
+        super.defineSynchedData();
+        entityData.define(DATA_SKIN, "steve");
+        entityData.define(DATA_SLIM, false);
+    }
+
+    /** Skin id: a default skin name, {@code file:<name>} or {@code player:<Name>} (resolved on the client). */
+    public String skin()
+    {
+        return entityData.get(DATA_SKIN);
+    }
+
+    public boolean slim()
+    {
+        return entityData.get(DATA_SLIM);
+    }
+
+    public void setAppearance(String skin, boolean slim)
+    {
+        entityData.set(DATA_SKIN, skin);
+        entityData.set(DATA_SLIM, slim);
     }
 
     public static AttributeSupplier.Builder createAttributes()
@@ -208,6 +239,8 @@ public class CompanionEntity extends PathfinderMob
         {
             tag.putUUID(TAG_OWNER, ownerId);
         }
+        tag.putString(TAG_SKIN, skin());
+        tag.putBoolean(TAG_SLIM, slim());
     }
 
     @Override
@@ -216,6 +249,10 @@ public class CompanionEntity extends PathfinderMob
         super.readAdditionalSaveData(tag);
         backpack.fromTag(tag.getList(TAG_INVENTORY, 10));
         ownerId = tag.hasUUID(TAG_OWNER) ? tag.getUUID(TAG_OWNER) : null;
+        if (tag.contains(TAG_SKIN))
+        {
+            setAppearance(tag.getString(TAG_SKIN), tag.getBoolean(TAG_SLIM));
+        }
     }
 
     /** Sends a chat line to the owner (if online), prefixed with the companion's name. */

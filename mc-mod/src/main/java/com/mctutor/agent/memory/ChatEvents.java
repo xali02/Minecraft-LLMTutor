@@ -45,7 +45,7 @@ public final class ChatEvents
         }
         String lower = message.toLowerCase(Locale.ROOT);
         String full = name.toLowerCase(Locale.ROOT);
-        String first = full.split("[\s']")[0];
+        String first = full.split("[\\s']")[0];
         for (String candidate : new String[]{full, first})
         {
             if (candidate.length() >= 2 && lower.startsWith(candidate))
@@ -53,7 +53,7 @@ public final class ChatEvents
                 String rest = message.substring(candidate.length());
                 if (rest.isEmpty() || ",:，：! ".indexOf(rest.charAt(0)) >= 0)
                 {
-                    String text = rest.replaceFirst("^[,:，：!\s]+", "").trim();
+                    String text = rest.replaceFirst("^[,:，：!\\s]+", "").trim();
                     return text.isEmpty() ? Optional.empty() : Optional.of(text);
                 }
             }

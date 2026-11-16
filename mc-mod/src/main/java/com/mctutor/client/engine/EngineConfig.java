@@ -16,7 +16,7 @@ import java.util.Properties;
 
 /**
  * DeepSeek / engine settings loaded from {@code config/mctutor.properties}.
- * Future in-game settings UI should read and write through this class.
+ * The in-game settings screen reads and writes through this class.
  */
 public final class EngineConfig
 {
@@ -61,13 +61,18 @@ public final class EngineConfig
      */
     public static EngineConfig load()
     {
-        Path path = configPath();
+        return load(configPath());
+    }
+
+    /** Loads from an explicit file (the settings screen and tests use this). */
+    public static EngineConfig load(Path path)
+    {
         if (!Files.exists(path))
         {
             EngineConfig defaults = defaults();
             try
             {
-                defaults.save();
+                defaults.save(path);
                 LOGGER.info("Created engine config template at {}", path.toAbsolutePath());
             }
             catch (IOException error)
@@ -94,7 +99,11 @@ public final class EngineConfig
     /** Writes the current values to {@link #configPath()}. Creates parent dirs if needed. */
     public void save() throws IOException
     {
-        Path path = configPath();
+        save(configPath());
+    }
+
+    public void save(Path path) throws IOException
+    {
         Path parent = path.getParent();
         if (parent != null)
         {
@@ -104,7 +113,7 @@ public final class EngineConfig
         Properties properties = toProperties();
         try (OutputStream out = Files.newOutputStream(path))
         {
-            properties.store(out, "MCTutor AI engine settings (edit by hand or via future in-game UI)");
+            properties.store(out, "MCTutor AI engine settings (edit by hand or in the in-game settings screen)");
         }
     }
 

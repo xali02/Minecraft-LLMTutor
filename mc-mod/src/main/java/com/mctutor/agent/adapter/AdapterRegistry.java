@@ -128,6 +128,7 @@ public final class AdapterRegistry
         snapshot = new Snapshot(Map.copyOf(byMod), Map.copyOf(protectedBlocks), List.copyOf(machines));
         CombatProfiles.setOverlay(combat);
         ModCapabilities.clear();
+        com.mctutor.agent.knowledge.ModKnowledgeBase.invalidate();
         LOGGER.info("Adapters active: {} mod(s), {} machine(s), {} protected block(s), {} combat profile(s)",
                 byMod.size(), machines.size(), protectedBlocks.size(), combat.size());
     }

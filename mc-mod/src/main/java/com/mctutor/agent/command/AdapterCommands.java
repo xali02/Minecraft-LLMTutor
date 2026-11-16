@@ -18,7 +18,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 
-/** {@code /companion adapters [reload|<mod>]} and {@code /companion smelt <item> <count> [kind]}. */
+/** {@code /companion adapters [reload|<mod>]}, {@code /companion knowledge <query>} and {@code /companion smelt <item> <count> [kind]}. */
 @Mod.EventBusSubscriber(modid = MCTutorMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class AdapterCommands
 {
@@ -37,6 +37,8 @@ public final class AdapterCommands
                                 .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
                                         ModList.get().getMods().stream().map(m -> m.getModId()), builder))
                                 .executes(AdapterCommands::detail)))
+                .then(Commands.literal("knowledge").then(Commands.argument("query", StringArgumentType.greedyString())
+                        .executes(AdapterCommands::knowledge)))
                 .then(Commands.literal("smelt").then(Commands.argument("item", ItemArgument.item(event.getBuildContext()))
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
                                 .executes(ctx -> smelt(ctx, "smelting"))
@@ -70,6 +72,18 @@ public final class AdapterCommands
         if (!p.hostiles().isEmpty()) out.append("\nhostile: ").append(String.join(", ", p.hostiles()));
         if (!p.recipeTypes().isEmpty()) out.append("\nrecipe types: ").append(p.recipeTypes());
         p.notes().forEach(note -> out.append("\nnote: ").append(note));
+        String text = out.toString();
+        context.getSource().sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    private static int knowledge(CommandContext<CommandSourceStack> context)
+    {
+        String query = StringArgumentType.getString(context, "query");
+        var level = context.getSource().getLevel();
+        StringBuilder out = new StringBuilder("Top matches in " + com.mctutor.agent.knowledge.ModKnowledgeBase.size(level) + " documents:");
+        com.mctutor.agent.knowledge.ModKnowledgeBase.search(level, query, 5).forEach(hit -> out.append("\n- ")
+                .append(String.format(java.util.Locale.ROOT, "%.1f ", hit.score())).append(hit.doc().text()));
         String text = out.toString();
         context.getSource().sendSuccess(() -> Component.literal(text), false);
         return 1;

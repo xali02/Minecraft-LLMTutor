@@ -27,6 +27,7 @@ import java.util.Set;
 public final class PlannerKnowledge
 {
     private static final int MAX_FACTS = 12;
+    private static final int RETRIEVED = 6;
 
     private PlannerKnowledge()
     {
@@ -54,6 +55,11 @@ public final class PlannerKnowledge
             {
                 break;
             }
+        }
+        // Retrieved knowledge covers modded content and names the exact-id lookup cannot resolve.
+        for (var hit : com.mctutor.agent.knowledge.ModKnowledgeBase.search(context.level(), goal, RETRIEVED))
+        {
+            facts.add("[kb] " + hit.doc().text());
         }
         return String.join("\n", facts);
     }

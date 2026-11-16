@@ -31,7 +31,8 @@ public final class GatherBlocksSkill implements Skill
     private MineBlockSkill current;
     private int mined;
     private int failuresInRow;
-    private SkillResult lastFailure;
+    private final CollectItemsSkill sweep = new CollectItemsSkill(8, item -> true);
+    private boolean swept;
 
     public GatherBlocksSkill(BlockMatcher matcher, int count, int radius)
     {
@@ -64,6 +65,16 @@ public final class GatherBlocksSkill implements Skill
     @Override
     public SkillResult tick(AgentContext context)
     {
+        if (!swept)
+        {
+            // Pick up drops left by an earlier, interrupted attempt before looking for new blocks.
+            swept = sweep.tick(context).isTerminal();
+            if (swept)
+            {
+                sweep.stop(context);
+            }
+            return SkillResult.running();
+        }
         if (current == null)
         {
             if (mined >= count)
@@ -107,12 +118,15 @@ public final class GatherBlocksSkill implements Skill
             failuresInRow = 0;
             return SkillResult.running();
         }
+        if (done.broken())
+        {
+            mined++; // the block is gone even though its drops were not all collected
+        }
         BlockPos failedAt = done.pos();
         if (failedAt != null)
         {
             skip.add(failedAt);
         }
-        lastFailure = result;
         if (result.reason() == FailureReason.WRONG_TOOL || result.reason() == FailureReason.INVENTORY_FULL
                 || ++failuresInRow >= MAX_FAILURES)
         {
@@ -138,9 +152,15 @@ public final class GatherBlocksSkill implements Skill
     @Override
     public void stop(AgentContext context)
     {
+        sweep.stop(context);
         if (current != null)
         {
+            if (current.broken())
+            {
+                mined++;
+            }
             current.stop(context);
+            current = null;
         }
     }
 }

@@ -11,6 +11,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import com.mctutor.agent.skill.Skill;
+import com.mctutor.agent.task.AgentTask;
+import com.mctutor.agent.task.TaskStep;
 import com.mctutor.agent.skill.movement.FollowEntitySkill;
 import com.mctutor.agent.skill.movement.MoveToSkill;
 import com.mctutor.agent.skill.movement.SimpleMovementSkills;
@@ -44,6 +46,14 @@ public final class CompanionCommands
         dispatcher.register(Commands.literal("companion")
                 .then(Commands.literal("summon").executes(CompanionCommands::summon))
                 .then(Commands.literal("dismiss").executes(CompanionCommands::dismiss))
+                .then(Commands.literal("status").executes(ctx -> reply(ctx, requireCompanion(ctx).brain().tasks().describe()
+                        + "\n  observed: " + requireCompanion(ctx).brain().context().observer().describe())))
+                .then(Commands.literal("pause").executes(ctx -> reply(ctx,
+                        requireCompanion(ctx).brain().tasks().pause() ? "Paused." : "Nothing to pause.")))
+                .then(Commands.literal("resume").executes(ctx -> reply(ctx,
+                        requireCompanion(ctx).brain().tasks().resume() ? "Resumed." : "Nothing paused.")))
+                .then(Commands.literal("cancel").executes(ctx -> reply(ctx,
+                        requireCompanion(ctx).brain().tasks().cancel("cancelled by player") ? "Cancelled." : "No active task.")))
                 .then(Commands.literal("follow").executes(CompanionCommands::follow))
                 .then(Commands.literal("come").executes(CompanionCommands::come))
                 .then(Commands.literal("stop").executes(CompanionCommands::stop))
@@ -99,11 +109,24 @@ public final class CompanionCommands
         return 1;
     }
 
-    /** Runs a skill on the companion and reports its verified result to the command source. */
+    private static int reply(CommandContext<CommandSourceStack> context, String text)
+    {
+        context.getSource().sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** Submits a one-skill task and reports its verified outcome to the command source. */
     static void runAndReport(CommandSourceStack source, CompanionEntity companion, Skill skill)
     {
-        companion.brain().runSkill(skill, result -> source.sendSystemMessage(
-                Component.literal("[" + skill.name() + "] " + result)));
+        submitAndReport(source, companion, AgentTask.single(skill.describe(), AgentTask.PRIORITY_NORMAL,
+                TaskStep.once(skill)));
+    }
+
+    static void submitAndReport(CommandSourceStack source, CompanionEntity companion, AgentTask task)
+    {
+        task.onFinished(done -> source.sendSystemMessage(Component.literal(
+                "[task #" + done.id() + " " + done.state() + "] " + done.outcome())));
+        companion.brain().tasks().submit(task);
     }
 
     private static int follow(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
@@ -126,8 +149,9 @@ public final class CompanionCommands
     private static int stop(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
     {
         CompanionEntity companion = requireCompanion(context);
-        runAndReport(context.getSource(), companion, SimpleMovementSkills.stop());
-        return 1;
+        companion.brain().tasks().cancelAll("stopped by player");
+        companion.getNavigation().stop();
+        return reply(context, "Stopped and cleared all tasks.");
     }
 
     private static int goTo(CommandContext<CommandSourceStack> context) throws CommandSyntaxException

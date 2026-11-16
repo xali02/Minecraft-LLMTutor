@@ -4,7 +4,8 @@ import com.mctutor.MCTutorMod;
 import com.mctutor.agent.entity.CompanionEntity;
 import com.mctutor.agent.skill.block.BlockInspector;
 import com.mctutor.agent.skill.block.BlockMatcher;
-import com.mctutor.agent.skill.block.GatherBlocksSkill;
+import com.mctutor.agent.task.AgentTask;
+import com.mctutor.agent.task.TaskSteps;
 import com.mctutor.agent.skill.inventory.InventoryOps;
 import com.mctutor.agent.skill.inventory.InventorySkills;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -74,8 +75,9 @@ public final class InventoryCommands
         CompanionEntity companion = CompanionCommands.requireCompanion(context);
         BlockMatcher matcher = BlockMatcher.of(BlockStateArgument.getBlock(context, "block").getState().getBlock());
         int count = IntegerArgumentType.getInteger(context, "count");
-        CompanionCommands.runAndReport(context.getSource(), companion,
-                new GatherBlocksSkill(matcher, count, DEFAULT_SEARCH_RADIUS));
+        CompanionCommands.submitAndReport(context.getSource(), companion, AgentTask.single(
+                "gather " + count + "x " + matcher.label(), AgentTask.PRIORITY_NORMAL,
+                TaskSteps.gather(matcher, count, DEFAULT_SEARCH_RADIUS)));
         context.getSource().sendSuccess(() -> Component.literal("Gathering " + count + "x " + matcher.label() + "."), false);
         return 1;
     }

@@ -1,0 +1,93 @@
+package com.mctutor.agent.skill.block;
+
+import com.mctutor.agent.AgentContext;
+import com.mctutor.agent.skill.FailureReason;
+import com.mctutor.agent.skill.Skill;
+import com.mctutor.agent.skill.SkillResult;
+import com.mctutor.agent.skill.movement.MoveToSkill;
+import net.minecraft.world.entity.item.ItemEntity;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Predicate;
+
+/**
+ * CollectItem: walks over dropped items within {@code radius} until none that the companion can
+ * carry remain. Succeeds with the number of item entities actually picked up.
+ */
+public final class CollectItemsSkill implements Skill
+{
+    private final double radius;
+    private final Predicate<ItemEntity> filter;
+    private ItemEntity target;
+    private MoveToSkill move;
+    private int retargetAt;
+    private int ticks;
+    private int pickedUp;
+    private int unreachable;
+
+    public CollectItemsSkill(double radius, Predicate<ItemEntity> filter)
+    {
+        this.radius = radius;
+        this.filter = filter;
+    }
+
+    @Override public String name() { return "collect_items"; }
+    @Override public String describe() { return "collect_items within " + (int) radius; }
+    @Override public int timeoutTicks() { return 20 * 45; }
+
+    @Override
+    public SkillResult start(AgentContext context)
+    {
+        return SkillResult.running();
+    }
+
+    @Override
+    public SkillResult tick(AgentContext context)
+    {
+        ticks++;
+        if (target != null && !target.isAlive())
+        {
+            pickedUp++;
+            target = null;
+        }
+        if (target == null || ticks >= retargetAt)
+        {
+            List<ItemEntity> items = context.level().getEntitiesOfClass(ItemEntity.class,
+                    context.companion().getBoundingBox().inflate(radius),
+                    item -> item.isAlive() && filter.test(item) && !item.hasPickUpDelay()
+                            && context.companion().wantsToPickUp(item.getItem()));
+            if (items.isEmpty())
+            {
+                return SkillResult.success("collected " + pickedUp + " dropped item stack(s)");
+            }
+            ItemEntity nearest = items.stream().min(Comparator.comparingDouble(context.companion()::distanceToSqr)).get();
+            if (nearest != target)
+            {
+                target = nearest;
+                move = new MoveToSkill(target.blockPosition(), 0.7, false);
+                move.start(context);
+            }
+            retargetAt = ticks + 20;
+        }
+        SkillResult moving = move.tick(context);
+        if (moving.isTerminal() && !moving.succeeded())
+        {
+            if (++unreachable >= 3)
+            {
+                return SkillResult.failure(FailureReason.UNREACHABLE, "could not reach dropped items: " + moving.message());
+            }
+            target = null;
+        }
+        return SkillResult.running();
+    }
+
+    @Override
+    public void stop(AgentContext context)
+    {
+        if (move != null)
+        {
+            move.stop(context);
+        }
+    }
+}

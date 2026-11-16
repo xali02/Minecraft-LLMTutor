@@ -50,6 +50,12 @@ public final class MineBlockSkill implements Skill
         this.pos = pos.immutable();
     }
 
+    /** True once the block has been broken, even if collecting its drops was interrupted. */
+    public boolean broken()
+    {
+        return phase == Phase.COLLECT;
+    }
+
     public BlockPos pos()
     {
         return pos;

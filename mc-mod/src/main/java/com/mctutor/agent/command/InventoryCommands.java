@@ -23,7 +23,7 @@ import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-/** {@code /companion mine|inventory|inspect|equip|drop|deposit|withdraw}. Merged into the /companion tree. */
+/** {@code /companion mine|craft|inventory|inspect|equip|drop|deposit|withdraw}. Merged into the /companion tree. */
 @Mod.EventBusSubscriber(modid = MCTutorMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class InventoryCommands
 {
@@ -42,6 +42,10 @@ public final class InventoryCommands
                         .then(Commands.argument("block", BlockStateArgument.block(build))
                                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 256))
                                         .executes(InventoryCommands::mine))))
+                .then(Commands.literal("craft").then(Commands.argument("item", ItemArgument.item(build))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
+                                .executes(ctx -> run(ctx, new com.mctutor.agent.crafting.CraftItemSkill(
+                                        ItemArgument.getItem(ctx, "item").getItem(), IntegerArgumentType.getInteger(ctx, "count")))))))
                 .then(Commands.literal("inventory").executes(InventoryCommands::inventory))
                 .then(Commands.literal("inspect").then(Commands.argument("pos", BlockPosArgument.blockPos())
                         .executes(InventoryCommands::inspect)))

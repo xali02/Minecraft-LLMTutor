@@ -89,6 +89,13 @@ public final class SkillCatalog
                         Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 2304, true, ""))),
                 (step, context) -> TaskStep.of("drop " + step.stringArg("item"),
                         ctx -> InventorySkills.drop(item(step), step.intArg("count", 1))));
+        register(new SkillSpec("craft_item", "craft an item, planning sub-recipes and placing a crafting table if needed (vanilla and modded recipes)",
+                        List.of(Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 64, true, ""))),
+                (step, context) -> TaskStep.of("craft " + step.intArg("count", 1) + "x " + step.stringArg("item"),
+                        ctx -> new com.mctutor.agent.crafting.CraftItemSkill(item(step), step.intArg("count", 1))));
+        register(new SkillSpec("fight_threats", "deal with nearby hostile mobs now (the combat evaluator chooses attack, keep distance or retreat)",
+                        List.of()),
+                (step, context) -> TaskStep.of("fight threats", ctx -> new com.mctutor.agent.combat.CombatSkill()));
         register(new SkillSpec("deposit_all", "put the whole backpack into the chest at x,y,z", List.of(
                         Param.integer("x", -30_000_000, 30_000_000, true, ""),
                         Param.integer("y", -64, 320, true, ""),

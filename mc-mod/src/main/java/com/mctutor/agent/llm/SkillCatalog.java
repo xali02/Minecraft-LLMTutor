@@ -93,6 +93,10 @@ public final class SkillCatalog
                         List.of(Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 64, true, ""))),
                 (step, context) -> TaskStep.of("craft " + step.intArg("count", 1) + "x " + step.stringArg("item"),
                         ctx -> new com.mctutor.agent.crafting.CraftItemSkill(item(step), step.intArg("count", 1))));
+        register(new SkillSpec("smelt_item", "smelt or cook items in a furnace-type machine (uses one nearby, or places or crafts one); needs fuel",
+                        List.of(Param.id("item", Type.ITEM_ID, true, "wanted output, e.g. minecraft:iron_ingot"), Param.integer("count", 1, 64, true, ""))),
+                (step, context) -> TaskStep.of("smelt " + step.intArg("count", 1) + "x " + step.stringArg("item"),
+                        ctx -> new com.mctutor.agent.adapter.SmeltSkill(item(step), step.intArg("count", 1), "smelting")));
         register(new SkillSpec("fight_threats", "deal with nearby hostile mobs now (the combat evaluator chooses attack, keep distance or retreat)",
                         List.of()),
                 (step, context) -> TaskStep.of("fight threats", ctx -> new com.mctutor.agent.combat.CombatSkill()));

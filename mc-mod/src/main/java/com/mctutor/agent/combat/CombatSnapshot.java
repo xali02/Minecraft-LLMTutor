@@ -32,7 +32,9 @@ public final class CombatSnapshot
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
         String id = key == null ? entity.getType().toString() : key.toString();
         return CombatProfiles.get(id).orElseGet(() -> CombatProfiles.unknown(id, entity.getMaxHealth(),
-                entity.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? entity.getAttributeValue(Attributes.ATTACK_DAMAGE) : 2.0));
+                entity.getAttributes().hasAttribute(Attributes.ATTACK_DAMAGE) ? entity.getAttributeValue(Attributes.ATTACK_DAMAGE) : 2.0,
+                entity instanceof net.minecraft.world.entity.monster.RangedAttackMob,
+                entity instanceof net.minecraft.world.entity.FlyingMob || entity.isNoGravity()));
     }
 
     public static List<CombatEvaluator.Threat> threats(AgentContext context)

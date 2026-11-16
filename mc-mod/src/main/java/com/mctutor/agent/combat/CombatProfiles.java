@@ -16,6 +16,7 @@ import static com.mctutor.agent.combat.CombatProfile.Tactic;
 public final class CombatProfiles
 {
     private static final Map<String, CombatProfile> PROFILES = new ConcurrentHashMap<>();
+    private static volatile Map<String, CombatProfile> overlay = Map.of();
 
     static
     {
@@ -75,9 +76,16 @@ public final class CombatProfiles
         PROFILES.put(profile.entityId(), profile);
     }
 
+    /** Profiles from mod adapters; they take precedence over the built-in ones. */
+    public static void setOverlay(Map<String, CombatProfile> profiles)
+    {
+        overlay = Map.copyOf(profiles);
+    }
+
     public static Optional<CombatProfile> get(String entityId)
     {
-        return Optional.ofNullable(PROFILES.get(entityId));
+        CombatProfile adapted = overlay.get(entityId);
+        return Optional.ofNullable(adapted != null ? adapted : PROFILES.get(entityId));
     }
 
     /**
@@ -86,10 +94,18 @@ public final class CombatProfiles
      */
     public static CombatProfile unknown(String entityId, double maxHealth, double attackDamage)
     {
+        return unknown(entityId, maxHealth, attackDamage, false, false);
+    }
+
+    /** As {@link #unknown(String, double, double)}, also using what its class says: ranged attacker, flyer. */
+    public static CombatProfile unknown(String entityId, double maxHealth, double attackDamage, boolean ranged, boolean flying)
+    {
         int threat = (int) Math.ceil(Math.max(maxHealth / 10.0, attackDamage / 1.5)) + 1;
-        Tactic tactic = threat <= 3 ? Tactic.ENGAGE : Tactic.AVOID;
-        return new CombatProfile(entityId, AttackType.MELEE, 3.0, attackDamage, Movement.WALK, threat, tactic, 10.0,
-                "unknown creature: no profile, judged from attributes", "");
+        Tactic tactic = threat <= 3 ? (ranged ? Tactic.CLOSE_GAP : Tactic.ENGAGE) : Tactic.AVOID;
+        return new CombatProfile(entityId, ranged ? AttackType.RANGED : AttackType.MELEE, ranged ? 15.0 : 3.0, attackDamage,
+                flying ? Movement.FLY : Movement.WALK, threat, tactic, ranged ? 16.0 : 10.0,
+                "unknown creature: no profile, judged from attributes" + (ranged ? " (ranged attacker)" : "")
+                        + (flying ? " (flies)" : ""), "");
     }
 
     public static int size()

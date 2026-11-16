@@ -38,7 +38,7 @@ public final class CombatGameTests
         return mob;
     }
 
-    private static CombatEvaluator.Action decisionAgainst(GameTestHelper helper, EntityType<? extends Mob> type)
+    static CombatEvaluator.Action decisionAgainst(GameTestHelper helper, EntityType<? extends Mob> type)
     {
         CompanionEntity companion = CompanionGameTests.spawnCompanion(helper, new BlockPos(3, 2, 8));
         companion.brain().threats().setEnabled(false);

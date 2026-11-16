@@ -79,6 +79,11 @@ public final class MineBlockSkill implements Skill
         {
             return SkillResult.failure(FailureReason.INVALID_TARGET, "nothing to mine at " + pos.toShortString());
         }
+        java.util.Optional<String> guard = com.mctutor.agent.adapter.AdapterRegistry.protectedBy(target);
+        if (guard.isPresent())
+        {
+            return SkillResult.failure(FailureReason.CANNOT_HARVEST, blockId(target) + " is protected by adapter " + guard.get());
+        }
         if (MiningRules.isUnbreakable(target, context.level(), pos))
         {
             return SkillResult.failure(FailureReason.CANNOT_HARVEST, blockId(target) + " is unbreakable");

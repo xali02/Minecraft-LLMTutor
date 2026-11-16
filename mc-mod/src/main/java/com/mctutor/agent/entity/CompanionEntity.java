@@ -91,6 +91,7 @@ public class CompanionEntity extends PathfinderMob
         if (hurt && !level().isClientSide)
         {
             brain().context().observer().invalidateEntities();
+            brain().threats().onHurt();
         }
         return hurt;
     }

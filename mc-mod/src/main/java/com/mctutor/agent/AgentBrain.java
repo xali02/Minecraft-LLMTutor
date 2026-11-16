@@ -1,5 +1,6 @@
 package com.mctutor.agent;
 
+import com.mctutor.agent.combat.ThreatMonitor;
 import com.mctutor.agent.entity.CompanionEntity;
 import com.mctutor.agent.observe.WorldObserver;
 import com.mctutor.agent.skill.Skill;
@@ -18,11 +19,18 @@ public final class AgentBrain
     private final AgentContext context;
     private final SkillRunner runner = new SkillRunner();
     private final TaskManager tasks;
+    private final ThreatMonitor threats;
 
     public AgentBrain(CompanionEntity companion)
     {
         this.context = new AgentContext(companion, new WorldObserver(companion));
         this.tasks = new TaskManager(context, runner);
+        this.threats = new ThreatMonitor(context, tasks);
+    }
+
+    public ThreatMonitor threats()
+    {
+        return threats;
     }
 
     public AgentContext context()
@@ -43,6 +51,7 @@ public final class AgentBrain
     public void tick()
     {
         context.observer().tick();
+        threats.tick();
         tasks.tick();
         runner.tick(context);
     }

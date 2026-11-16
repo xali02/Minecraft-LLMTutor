@@ -63,7 +63,23 @@ public final class SkillCatalog
                                 Param.integer("count", 1, 64, true, "blocks to mine"),
                                 Param.integer("radius", 4, 32, false, "search radius, default 24"))),
                 (step, context) -> TaskSteps.gather(BlockMatcher.parse(step.stringArg("block")).orElseThrow(),
-                        step.intArg("count", 1), step.intArg("radius", 24)));
+                        step.intArg("count", 1), step.intArg("radius", 24), 0)); // the planner explores explicitly
+        register(new SkillSpec("explore_for_block", "walk outward on safe ground until a block is seen (does not mine it)",
+                        List.of(Param.id("block", Type.BLOCK_ID, true, ""), Param.integer("distance", 12, 128, false, "default 64"))),
+                (step, context) ->
+                {
+                    BlockMatcher matcher = BlockMatcher.parse(step.stringArg("block")).orElseThrow();
+                    return TaskStep.of("explore for " + matcher.label(), ctx -> new com.mctutor.agent.skill.explore.ExploreSkill(
+                            matcher, matcher.label(), step.intArg("distance", 64), 16));
+                });
+        register(new SkillSpec("dig_down", "dig a safe staircase down to a y level (needs a pickaxe; stops at lava, water or caves)",
+                        List.of(Param.integer("y", -60, 300, true, "target feet height"))),
+                (step, context) -> TaskStep.of("dig down to y=" + step.intArg("y", 0),
+                        ctx -> new com.mctutor.agent.skill.explore.DigDownSkill(step.intArg("y", 0), ctx.companion().getDirection())));
+        register(new SkillSpec("make_room", "drop filler blocks (cobblestone, dirt, gravel...) to free backpack slots",
+                        List.of(Param.integer("slots", 1, 27, false, "default 3"))),
+                (step, context) -> TaskStep.of("make room", ctx -> new com.mctutor.agent.skill.inventory.MakeRoomSkill(
+                        step.intArg("slots", 3), java.util.Set.of())));
         register(new SkillSpec("collect_items", "pick up dropped items nearby", List.of(
                         Param.integer("radius", 2, 16, false, "default 8"))),
                 (step, context) -> TaskStep.of("collect items", ctx -> new CollectItemsSkill(step.intArg("radius", 8), item -> true)));

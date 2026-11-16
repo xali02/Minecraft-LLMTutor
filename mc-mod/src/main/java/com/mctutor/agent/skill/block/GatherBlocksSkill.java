@@ -31,11 +31,22 @@ public final class GatherBlocksSkill implements Skill
     private MineBlockSkill current;
     private int mined;
     private int failuresInRow;
-    private final CollectItemsSkill sweep = new CollectItemsSkill(8, item -> true);
+    private final CollectItemsSkill sweep = new CollectItemsSkill(5, item -> true, 100);
     private boolean swept;
+    private final int exploreDistance;
+    private com.mctutor.agent.skill.Skill helper;
+    private boolean explored;
+    private boolean triedRoom;
 
     public GatherBlocksSkill(BlockMatcher matcher, int count, int radius)
     {
+        this(matcher, count, radius, 0);
+    }
+
+    /** @param exploreDistance when nothing is in range, explore up to this far once (0 = never) */
+    public GatherBlocksSkill(BlockMatcher matcher, int count, int radius, int exploreDistance)
+    {
+        this.exploreDistance = Math.max(0, exploreDistance);
         this.matcher = matcher;
         this.count = Math.max(1, count);
         this.radius = Math.max(1, radius);
@@ -75,6 +86,27 @@ public final class GatherBlocksSkill implements Skill
             }
             return SkillResult.running();
         }
+        if (helper != null)
+        {
+            SkillResult result = helper.tick(context);
+            if (!result.isTerminal())
+            {
+                return SkillResult.running();
+            }
+            helper.stop(context);
+            com.mctutor.agent.skill.Skill finished = helper;
+            helper = null;
+            if (!result.succeeded())
+            {
+                return SkillResult.failure(result.reason(), result.message() + "; mined " + mined + "/" + count
+                        + ", collected " + collectedText());
+            }
+            if (finished instanceof com.mctutor.agent.skill.inventory.MakeRoomSkill)
+            {
+                skip.clear();
+            }
+            return SkillResult.running();
+        }
         if (current == null)
         {
             if (mined >= count)
@@ -88,6 +120,12 @@ public final class GatherBlocksSkill implements Skill
             {
                 next = context.observer().findBlocks(matcher, radius, 64).stream()
                         .filter(pos -> !skip.contains(pos)).findFirst();
+            }
+            if (next.isEmpty() && exploreDistance > 0 && !explored)
+            {
+                explored = true;
+                return startHelper(context, new com.mctutor.agent.skill.explore.ExploreSkill(matcher, matcher.label(),
+                        exploreDistance, Math.min(radius, 16)));
             }
             if (next.isEmpty())
             {
@@ -116,6 +154,7 @@ public final class GatherBlocksSkill implements Skill
         {
             mined++;
             failuresInRow = 0;
+            triedRoom = false;
             return SkillResult.running();
         }
         if (done.broken())
@@ -127,6 +166,11 @@ public final class GatherBlocksSkill implements Skill
         {
             skip.add(failedAt);
         }
+        if (result.reason() == FailureReason.INVENTORY_FULL && !triedRoom)
+        {
+            triedRoom = true;
+            return startHelper(context, new com.mctutor.agent.skill.inventory.MakeRoomSkill(2, collected.keySet()));
+        }
         if (result.reason() == FailureReason.WRONG_TOOL || result.reason() == FailureReason.INVENTORY_FULL
                 || ++failuresInRow >= MAX_FAILURES)
         {
@@ -136,6 +180,20 @@ public final class GatherBlocksSkill implements Skill
         return SkillResult.running();
     }
 
+
+    private SkillResult startHelper(AgentContext context, com.mctutor.agent.skill.Skill skill)
+    {
+        helper = skill;
+        SkillResult first = skill.start(context);
+        if (first.isTerminal())
+        {
+            helper = null;
+            skill.stop(context);
+            return first.succeeded() ? SkillResult.running()
+                    : SkillResult.failure(first.reason(), first.message() + "; mined " + mined + "/" + count);
+        }
+        return SkillResult.running();
+    }
 
     private String collectedText()
     {
@@ -153,6 +211,10 @@ public final class GatherBlocksSkill implements Skill
     public void stop(AgentContext context)
     {
         sweep.stop(context);
+        if (helper != null)
+        {
+            helper.stop(context);
+        }
         if (current != null)
         {
             if (current.broken())

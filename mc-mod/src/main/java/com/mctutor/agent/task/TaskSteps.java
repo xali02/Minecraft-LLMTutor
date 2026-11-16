@@ -9,6 +9,8 @@ import com.mctutor.agent.skill.block.GatherBlocksSkill;
 /** Steps whose progress survives interruption. */
 public final class TaskSteps
 {
+    public static final int DEFAULT_EXPLORE_DISTANCE = 48;
+
     private TaskSteps()
     {
     }
@@ -18,6 +20,12 @@ public final class TaskSteps
      * still missing, counted from blocks the previous attempts verifiably mined.
      */
     public static TaskStep gather(BlockMatcher matcher, int count, int radius)
+    {
+        return gather(matcher, count, radius, DEFAULT_EXPLORE_DISTANCE);
+    }
+
+    /** Like {@link #gather(BlockMatcher, int, int)}, exploring up to {@code exploreDistance} when nothing is in range. */
+    public static TaskStep gather(BlockMatcher matcher, int count, int radius, int exploreDistance)
     {
         return new TaskStep()
         {
@@ -32,7 +40,7 @@ public final class TaskSteps
             @Override
             public Skill createSkill(AgentContext context)
             {
-                return new GatherBlocksSkill(matcher, count - minedSoFar, radius);
+                return new GatherBlocksSkill(matcher, count - minedSoFar, radius, exploreDistance);
             }
 
             @Override

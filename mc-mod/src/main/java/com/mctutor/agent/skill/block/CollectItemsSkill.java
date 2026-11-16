@@ -25,16 +25,24 @@ public final class CollectItemsSkill implements Skill
     private int ticks;
     private int pickedUp;
     private int unreachable;
+    private final int budgetTicks;
 
     public CollectItemsSkill(double radius, Predicate<ItemEntity> filter)
     {
+        this(radius, filter, 20 * 45);
+    }
+
+    /** @param budgetTicks after this long it stops and reports what it picked up (a success: collecting is best effort) */
+    public CollectItemsSkill(double radius, Predicate<ItemEntity> filter, int budgetTicks)
+    {
+        this.budgetTicks = budgetTicks;
         this.radius = radius;
         this.filter = filter;
     }
 
     @Override public String name() { return "collect_items"; }
     @Override public String describe() { return "collect_items within " + (int) radius; }
-    @Override public int timeoutTicks() { return 20 * 45; }
+    @Override public int timeoutTicks() { return budgetTicks + 20; }
 
     @Override
     public SkillResult start(AgentContext context)
@@ -46,6 +54,10 @@ public final class CollectItemsSkill implements Skill
     public SkillResult tick(AgentContext context)
     {
         ticks++;
+        if (ticks > budgetTicks)
+        {
+            return SkillResult.success("collected " + pickedUp + " dropped item stack(s) before the time budget ran out");
+        }
         if (target != null && !target.isAlive())
         {
             pickedUp++;

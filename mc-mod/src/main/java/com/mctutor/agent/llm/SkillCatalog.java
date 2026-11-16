@@ -1,0 +1,134 @@
+package com.mctutor.agent.llm;
+
+import com.mctutor.agent.AgentContext;
+import com.mctutor.agent.skill.block.BlockMatcher;
+import com.mctutor.agent.skill.block.CollectItemsSkill;
+import com.mctutor.agent.skill.inventory.InventorySkills;
+import com.mctutor.agent.skill.movement.FollowEntitySkill;
+import com.mctutor.agent.skill.movement.MoveToSkill;
+import com.mctutor.agent.skill.movement.SimpleMovementSkills;
+import com.mctutor.agent.task.TaskStep;
+import com.mctutor.agent.task.TaskSteps;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
+
+import static com.mctutor.agent.llm.SkillSpec.Param;
+import static com.mctutor.agent.llm.SkillSpec.Type;
+
+/**
+ * The skills the LLM may plan with, each paired with a factory that turns a validated step into a
+ * {@link TaskStep}. Other modules (combat, crafting, building, adapters) add entries with
+ * {@link #register}; the core planner never needs to change for a new skill.
+ */
+public final class SkillCatalog
+{
+    public record Entry(SkillSpec spec, BiFunction<PlanValidator.PlannedStep, AgentContext, TaskStep> factory)
+    {
+    }
+
+    private static final Map<String, Entry> ENTRIES = new LinkedHashMap<>();
+
+    static
+    {
+        register(new SkillSpec("follow_owner", "follow the player until the next plan step is needed (ends after 'seconds')",
+                        List.of(Param.integer("seconds", 5, 600, false, "how long to follow"))),
+                (step, context) -> TaskStep.of("follow owner", ctx -> owner(ctx)
+                        .<com.mctutor.agent.skill.Skill>map(p -> new TimedSkill(new FollowEntitySkill(p, 3.0, false),
+                                step.intArg("seconds", 30) * 20))
+                        .orElseGet(() -> SimpleMovementSkills.stop())));
+        register(new SkillSpec("return_to_owner", "walk back to the player", List.of()),
+                (step, context) -> TaskStep.of("return to owner", ctx -> owner(ctx)
+                        .<com.mctutor.agent.skill.Skill>map(p -> new FollowEntitySkill(p, 3.0, true))
+                        .orElseGet(() -> SimpleMovementSkills.stop())));
+        register(new SkillSpec("move_to", "walk to a position", List.of(
+                        Param.integer("x", -30_000_000, 30_000_000, true, ""),
+                        Param.integer("y", -64, 320, true, ""),
+                        Param.integer("z", -30_000_000, 30_000_000, true, ""))),
+                (step, context) ->
+                {
+                    BlockPos pos = new BlockPos(step.intArg("x", 0), step.intArg("y", 0), step.intArg("z", 0));
+                    return TaskStep.of("move to " + pos.toShortString(), ctx -> MoveToSkill.toPosition(pos));
+                });
+        register(new SkillSpec("gather_blocks", "find, mine and collect blocks nearby; checks tools; ores include deepslate variants",
+                        List.of(Param.id("block", Type.BLOCK_ID, true, "block to mine"),
+                                Param.integer("count", 1, 64, true, "blocks to mine"),
+                                Param.integer("radius", 4, 32, false, "search radius, default 24"))),
+                (step, context) -> TaskSteps.gather(BlockMatcher.parse(step.stringArg("block")).orElseThrow(),
+                        step.intArg("count", 1), step.intArg("radius", 24)));
+        register(new SkillSpec("collect_items", "pick up dropped items nearby", List.of(
+                        Param.integer("radius", 2, 16, false, "default 8"))),
+                (step, context) -> TaskStep.of("collect items", ctx -> new CollectItemsSkill(step.intArg("radius", 8), item -> true)));
+        register(new SkillSpec("equip", "hold an item from the backpack", List.of(Param.id("item", Type.ITEM_ID, true, ""))),
+                (step, context) -> TaskStep.of("equip " + step.stringArg("item"), ctx -> InventorySkills.equip(item(step))));
+        register(new SkillSpec("drop_item", "drop items on the ground", List.of(
+                        Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 2304, true, ""))),
+                (step, context) -> TaskStep.of("drop " + step.stringArg("item"),
+                        ctx -> InventorySkills.drop(item(step), step.intArg("count", 1))));
+        register(new SkillSpec("deposit_all", "put the whole backpack into the chest at x,y,z", List.of(
+                        Param.integer("x", -30_000_000, 30_000_000, true, ""),
+                        Param.integer("y", -64, 320, true, ""),
+                        Param.integer("z", -30_000_000, 30_000_000, true, ""))),
+                (step, context) ->
+                {
+                    BlockPos pos = new BlockPos(step.intArg("x", 0), step.intArg("y", 0), step.intArg("z", 0));
+                    return TaskStep.of("deposit at " + pos.toShortString(),
+                            ctx -> InventorySkills.transfer(pos, null, Integer.MAX_VALUE, true));
+                });
+    }
+
+    private SkillCatalog()
+    {
+    }
+
+    public static synchronized void register(SkillSpec spec, BiFunction<PlanValidator.PlannedStep, AgentContext, TaskStep> factory)
+    {
+        ENTRIES.put(spec.name(), new Entry(spec, factory));
+    }
+
+    public static synchronized List<SkillSpec> specs()
+    {
+        List<SkillSpec> specs = new ArrayList<>();
+        ENTRIES.values().forEach(entry -> specs.add(entry.spec()));
+        return specs;
+    }
+
+    public static synchronized TaskStep toStep(PlanValidator.PlannedStep step, AgentContext context)
+    {
+        Entry entry = ENTRIES.get(step.skill());
+        if (entry == null)
+        {
+            throw new IllegalArgumentException("unknown skill " + step.skill());
+        }
+        return entry.factory().apply(step, context);
+    }
+
+    /** Registry-backed id checks for the validator. Registry reads are safe off-thread after startup. */
+    public static PlanValidator.IdResolver registryIds()
+    {
+        return new PlanValidator.IdResolver()
+        {
+            @Override public boolean isBlock(String id) { return ForgeRegistries.BLOCKS.containsKey(new ResourceLocation(id)); }
+            @Override public boolean isItem(String id) { return ForgeRegistries.ITEMS.containsKey(new ResourceLocation(id)); }
+            @Override public boolean isEntity(String id) { return ForgeRegistries.ENTITY_TYPES.containsKey(new ResourceLocation(id)); }
+        };
+    }
+
+    private static java.util.Optional<Player> owner(AgentContext context)
+    {
+        return context.companion().owner();
+    }
+
+    private static Item item(PlanValidator.PlannedStep step)
+    {
+        return ForgeRegistries.ITEMS.getValue(new ResourceLocation(step.stringArg("item")));
+    }
+}

@@ -49,10 +49,22 @@ public final class AiTutorClientCommands
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher){
         dispatcher.register(
                 Commands.literal(COMMAND_NAME)
+                        .then(Commands.literal("quests")
+                                .then(Commands.literal("rebuild")
+                                        .executes(ctx -> rebuildQuests(null))
+                                        .then(Commands.argument("modid", StringArgumentType.word())
+                                                .executes(ctx -> rebuildQuests(StringArgumentType.getString(ctx, "modid"))))))
                         .then(Commands.argument("question", StringArgumentType.greedyString())
                                 .executes(ctx -> runAsk(
                                         StringArgumentType.getString(ctx, "question"))))
         );
+    }
+
+    private static int rebuildQuests(String modId)
+    {
+        com.mctutor.client.quest.QuestClient.rebuild(modId,
+                text -> sendPlayerMessage(Component.literal("[MCTutor] " + text)));
+        return 1;
     }
 
     private static int runAsk(String question){

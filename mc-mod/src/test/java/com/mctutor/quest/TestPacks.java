@@ -51,6 +51,8 @@ final class TestPacks
     {
         List<PackInputs.ItemInfo> items = new ArrayList<>(Arrays.asList(
                 item("minecraft:iron_ingot", false), item("minecraft:stick", false), item("minecraft:oak_planks", false),
+                item("minecraft:ender_eye", false), item("minecraft:wither_skeleton_skull", false),
+                item("minecraft:book", false),
                 item("lib:widget", false), item("lib:gadget", false), item("lib:doohickey", false),
                 item("gears:alloy", false), item("gears:shaft", false), item("gears:cog", false),
                 item("gears:press", true), item("gears:casing", false), item("gears:red_seat", false),
@@ -84,10 +86,10 @@ final class TestPacks
                 new TagRecord("minecraft:planks", TagRecord.REGISTRY_ITEM, List.of("minecraft:oak_planks")),
                 new TagRecord("minecraft:wool", TagRecord.REGISTRY_ITEM, List.of("minecraft:white_wool")));
         List<PackInputs.AdvancementInfo> advancements = List.of(
-                new PackInputs.AdvancementInfo("gears:root", null, "Gears", "Welcome to gears", "gears:cog"),
+                new PackInputs.AdvancementInfo("gears:root", null, "Gears", "Welcome to gears", "minecraft:book", "task"),
                 new PackInputs.AdvancementInfo("gears:first_press", "gears:root", "Pressing matters", "Build a press",
-                        "gears:press"),
-                new PackInputs.AdvancementInfo("gears:hidden", "gears:root", null, null, null));
+                        "gears:press", "goal"),
+                new PackInputs.AdvancementInfo("gears:hidden", "gears:root", null, null, null, null));
         return new PackInputs(mods(withAddon), items, recipes, tags, advancements,
                 List.of("minecraft:overworld", "farm:greenhouse"),
                 List.of(new PackInputs.EntityInfo("gears:iron_golem_king", "Iron Golem King")), Set.of("lib"));

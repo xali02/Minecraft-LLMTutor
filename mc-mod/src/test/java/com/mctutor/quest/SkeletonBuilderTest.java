@@ -101,11 +101,13 @@ class SkeletonBuilderTest
         QuestGraph graph = new SkeletonBuilder(TestPacks.pack(false)).build("fp", "now", null);
         assertEquals(List.of("farm", "gears"), graph.chapters().stream().map(Chapter::modId).toList());
         Chapter gears = graph.chapter("gears").orElseThrow();
-        Quest press = gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:press")).orElseThrow();
-        String casing = Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:casing");
+        Quest cog = gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:cog")).orElseThrow();
+        String shaft = Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:shaft");
         String alloy = Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:alloy");
-        assertTrue(press.prerequisites().contains(casing), press.toString());
-        assertFalse(press.prerequisites().contains(alloy), "alloy is implied through casing: " + press);
+        assertEquals(List.of(shaft), cog.prerequisites(), "alloy is implied through the shaft: " + cog);
+        // The "Pressing matters" advancement shows the press, so the press item is not a second quest.
+        assertTrue(gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:press")).isEmpty());
+        assertTrue(gears.quest(alloy).isPresent());
         Quest firstPress = gears.quest(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")).orElseThrow();
         assertEquals(List.of(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:root")), firstPress.prerequisites());
         Chapter farm = graph.chapter("farm").orElseThrow();

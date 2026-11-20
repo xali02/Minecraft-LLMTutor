@@ -61,7 +61,8 @@ public final class MilestoneRanker
         {
             if (PackInputs.namespace(adv.id()).equals(modId) && adv.title() != null && !adv.title().isBlank())
             {
-                out.add(new Candidate(QuestKind.ADVANCEMENT, adv.id(), adv.title(), adv.icon(), 50 - depth(inputs, adv),
+                out.add(new Candidate(QuestKind.ADVANCEMENT, adv.id(), adv.title(), adv.icon(),
+                        ("challenge".equals(adv.frame()) || adv.id().contains(":challenge/") ? 20 : 50) - depth(inputs, adv),
                         adv.description() == null ? "" : adv.description(), List.of("advancement:" + adv.id())));
             }
         }
@@ -69,27 +70,59 @@ public final class MilestoneRanker
         return out;
     }
 
-    /** Item candidates of {@code modId} by score, colour variants folded into their best member. */
+    /** Recipe results that are shape variants of a block, not milestones of their own. */
+    static final List<String> DECOR = List.of("_stairs", "_slab", "_wall", "_fence", "_fence_gate", "_pane", "_door",
+            "_trapdoor", "_button", "_pressure_plate", "_sign", "_hanging_sign", "_carpet", "_banner", "_bed", "_pillar");
+    /** An item needs this score to be picked while the chapter has {@link #MIN_MILESTONES}. */
+    static final double FILL_SCORE = 1.0;
+    static final int MIN_MILESTONES = 8;
+    /** Items picked per family of ids sharing a first or last word. */
+    static final int FAMILY_CAP = 2;
+
+    static boolean decorative(String itemId)
+    {
+        String path = PackInputs.path(itemId);
+        return DECOR.stream().anyMatch(path::endsWith);
+    }
+
+    /** Stonecutter variants and shape variants never count as a use or a milestone. */
+    private static boolean decorative(RecipeRecord recipe)
+    {
+        return "minecraft:stonecutting".equals(recipe.type()) || decorative(recipe.resultId());
+    }
+
+    /**
+     * Item candidates of {@code modId} by score. Reach is how many of the mod's recipes use the
+     * item, times the share of all its uses that are in this mod, so an item every mod takes
+     * sinks. Colour variants, and leaf variants with the same last word (mossy and sandy
+     * waystones), fold into their best member.
+     */
     public static List<Candidate> rankItems(PackInputs inputs, RecipeStats stats, String modId, Map<String, String> names)
     {
         Map<String, Integer> modUses = new HashMap<>();
         for (RecipeRecord recipe : inputs.recipes())
         {
-            if (recipe.resultId() != null && PackInputs.namespace(recipe.resultId()).equals(modId))
+            if (recipe.resultId() != null && PackInputs.namespace(recipe.resultId()).equals(modId) && !decorative(recipe))
             {
-                stats.itemsUsed(recipe).forEach(item -> modUses.merge(item, 1, Integer::sum));
+                // Recolouring a seat into another seat is not a use of the seat.
+                String family = variantKey(recipe.resultId());
+                stats.itemsUsed(recipe).stream().filter(item -> !variantKey(item).equals(family))
+                        .forEach(item -> modUses.merge(item, 1, Integer::sum));
             }
         }
         Map<String, Candidate> byVariant = new LinkedHashMap<>();
+        List<Candidate> leaves = new ArrayList<>();
         for (PackInputs.ItemInfo item : inputs.items())
         {
-            if (!item.modId().equals(modId) || item.id().endsWith("_spawn_egg"))
+            if (!item.modId().equals(modId) || item.id().endsWith("_spawn_egg") || decorative(item.id())
+                    || (!stats.producing(item.id()).isEmpty() && stats.producing(item.id()).stream().allMatch(MilestoneRanker::decorative)))
             {
                 continue;
             }
             int uses = modUses.getOrDefault(item.id(), 0);
             boolean made = !stats.producing(item.id()).isEmpty();
-            double score = uses * stats.idf(item.id()) + (item.machine() && (made || uses > 0) ? MACHINE_BONUS : 0)
+            double reach = uses < 2 ? 0 : uses * (uses / (double) Math.max(uses, stats.globalUses(item.id())));
+            double score = reach + (item.machine() && (made || uses > 0) ? MACHINE_BONUS : 0)
                     + (made ? 0.25 + END_PRODUCT * craftedInputs(item.id(), stats) : 0);
             if (score <= 0.25)
             {
@@ -97,9 +130,19 @@ public final class MilestoneRanker
             }
             Candidate candidate = new Candidate(QuestKind.OBTAIN_ITEM, item.id(), item.name(), item.id(), score,
                     describe(item, stats, names), sources(item.id(), stats));
-            byVariant.merge(variantKey(item.id()), candidate, (a, b) -> a.score() >= b.score() ? a : b);
+            if (uses < 2 && !item.machine())
+            {
+                leaves.add(candidate);
+            }
+            else
+            {
+                byVariant.merge(variantKey(item.id()), candidate, MilestoneRanker::better);
+            }
         }
         List<Candidate> out = new ArrayList<>(byVariant.values());
+        Map<String, Candidate> leafVariants = new LinkedHashMap<>();
+        leaves.forEach(c -> leafVariants.merge(variantKey(c.target()), c, MilestoneRanker::better));
+        out.addAll(foldLeaves(new ArrayList<>(leafVariants.values())));
         out.sort(Comparator.comparing(Candidate::score, Comparator.reverseOrder()).thenComparing(Candidate::target));
         return out;
     }
@@ -111,8 +154,33 @@ public final class MilestoneRanker
         take(out, candidates, QuestKind.VISIT_DIMENSION, MAX_DIMENSIONS);
         take(out, candidates, QuestKind.KILL_ENTITY, MAX_BOSSES);
         take(out, candidates, QuestKind.ADVANCEMENT, MAX_ADVANCEMENTS);
+        // An advancement already asks for the item it shows.
+        java.util.Set<String> shown = new java.util.HashSet<>();
+        out.stream().filter(c -> c.kind() == QuestKind.ADVANCEMENT).forEach(c -> shown.add(c.icon()));
+        List<Candidate> items = candidates.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM)
+                .filter(c -> !shown.contains(c.target())).toList();
+        // At most FAMILY_CAP items sharing a first or last word, so sixteen casts or waystone
+        // variants never fill a chapter.
+        Map<String, Integer> families = new HashMap<>();
+        List<Candidate> diverse = new ArrayList<>();
+        for (Candidate c : items)
+        {
+            String[] words = PackInputs.path(variantKey(c.target())).split("_");
+            String last = "last:" + words[words.length - 1];
+            String first = words.length > 1 ? "first:" + words[0] : null;
+            if (families.getOrDefault(last, 0) < FAMILY_CAP && (first == null || families.getOrDefault(first, 0) < FAMILY_CAP))
+            {
+                diverse.add(c);
+                families.merge(last, 1, Integer::sum);
+                if (first != null)
+                {
+                    families.merge(first, 1, Integer::sum);
+                }
+            }
+        }
         int room = MAX_MILESTONES - out.size();
-        candidates.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).limit(Math.max(0, room)).forEach(out::add);
+        diverse.stream().filter(c -> c.score() >= FILL_SCORE).limit(Math.max(0, room)).forEach(out::add);
+        diverse.stream().filter(c -> c.score() < FILL_SCORE).limit(Math.max(0, MIN_MILESTONES - out.size())).forEach(out::add);
         return out;
     }
 
@@ -164,23 +232,47 @@ public final class MilestoneRanker
         return stats.producing(itemId).stream().limit(2).map(r -> "recipe:" + r.id()).toList();
     }
 
-    private static String variantKey(String itemId)
+    /** The item id with colour words removed: red and blue seats are one family. */
+    static String variantKey(String itemId)
     {
-        String path = PackInputs.path(itemId);
-        for (String color : COLORS)
+        String path = PackInputs.path(itemId).replace("light_blue", "lightblue").replace("light_gray", "lightgray");
+        List<String> kept = new ArrayList<>();
+        for (String word : path.split("_"))
         {
-            if (path.startsWith(color + "_") && !path.equals(color + "_"))
+            if (!COLORS.contains(word) && !word.equals("lightblue") && !word.equals("lightgray"))
             {
-                path = "*_" + path.substring(color.length() + 1);
-                break;
-            }
-            if (path.endsWith("_" + color))
-            {
-                path = path.substring(0, path.length() - color.length()) + "*";
-                break;
+                kept.add(word);
             }
         }
-        return PackInputs.namespace(itemId) + ":" + path;
+        return PackInputs.namespace(itemId) + ":" + (kept.isEmpty() ? path : String.join("_", kept));
+    }
+
+    /**
+     * Folds leaf items (used by no other recipe of the mod) into families sharing their last
+     * word (mossy and sandy waystones), then families sharing their first word (every floating
+     * flower), keeping the best-scored member of each.
+     */
+    static List<Candidate> foldLeaves(List<Candidate> leaves)
+    {
+        Map<String, Candidate> byLast = new LinkedHashMap<>();
+        for (Candidate c : leaves)
+        {
+            String[] words = PackInputs.path(variantKey(c.target())).split("_");
+            byLast.merge(words[words.length - 1], c, MilestoneRanker::better);
+        }
+        Map<String, Candidate> byFirst = new LinkedHashMap<>();
+        for (Candidate c : byLast.values())
+        {
+            String[] words = PackInputs.path(variantKey(c.target())).split("_");
+            byFirst.merge(words.length > 1 ? words[0] + "_" : PackInputs.path(c.target()), c, MilestoneRanker::better);
+        }
+        return new ArrayList<>(byFirst.values());
+    }
+
+    private static Candidate better(Candidate a, Candidate b)
+    {
+        int byScore = Double.compare(a.score(), b.score());
+        return byScore != 0 ? (byScore > 0 ? a : b) : (a.target().compareTo(b.target()) <= 0 ? a : b);
     }
 
     private static int depth(PackInputs inputs, PackInputs.AdvancementInfo adv)

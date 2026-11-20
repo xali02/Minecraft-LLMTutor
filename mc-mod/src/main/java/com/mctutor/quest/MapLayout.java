@@ -50,16 +50,25 @@ public final class MapLayout
         }
         fresh.sort(Comparator.comparing((Integer i) -> column.get(chapters.get(i).modId()))
                 .thenComparing(i -> chapters.get(i).title()));
+        // Each dependency layer is a block of columns about as wide as the largest layer is tall.
+        Map<Integer, Integer> layerSize = new HashMap<>();
+        column.values().forEach(c -> layerSize.merge(c, 1, Integer::sum));
+        int width = (int) Math.ceil(Math.sqrt(layerSize.values().stream().max(Integer::compare).orElse(1)));
         for (int i : fresh)
         {
             Chapter chapter = chapters.get(i);
-            int x = column.get(chapter.modId());
-            int y = 0;
-            while (taken.contains(new GridPos(x, y)))
+            int x0 = column.get(chapter.modId()) * (width + 1);
+            GridPos pos = null;
+            for (int y = 0; pos == null; y++)
             {
-                y++;
+                for (int dx = 0; dx < width && pos == null; dx++)
+                {
+                    if (!taken.contains(new GridPos(x0 + dx, y)))
+                    {
+                        pos = new GridPos(x0 + dx, y);
+                    }
+                }
             }
-            GridPos pos = new GridPos(x, y);
             taken.add(pos);
             out.set(i, chapter.withPosition(pos));
         }

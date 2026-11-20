@@ -47,8 +47,11 @@ public record PackInputs(List<ModInfo> mods, List<ItemInfo> items, List<RecipeRe
     {
     }
 
-    /** An advancement with a display; {@code icon} is the item id it shows. */
-    public record AdvancementInfo(String id, String parent, String title, String description, String icon)
+    /**
+     * An advancement; {@code title} is null when it has no display. {@code icon} is the item id it
+     * shows and {@code frame} is {@code task}, {@code goal} or {@code challenge}.
+     */
+    public record AdvancementInfo(String id, String parent, String title, String description, String icon, String frame)
     {
     }
 

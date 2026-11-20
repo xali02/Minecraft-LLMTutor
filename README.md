@@ -1,10 +1,23 @@
 # MCTutor
 
-MCTutor is a Forge 1.20.1 mod: an in-game AI tutor for modpacks.
-`/aitutor <question>` collects your game context (inventory, biome,
-dimension, position, installed mods, recent activity) and answers in chat
-through an in-process DeepSeek client that can look up recipes, uses and mod
-guides for the installed pack.
+MCTutor is a Forge 1.20.1 mod that turns a modpack into an in-game quest
+tutorial. When you join a world it builds a quest graph for the installed
+mods and shows it in a quest book:
+
+- **Pack map**: one node per content mod, with links between mods (one mod's
+  recipes use another's items, a declared dependency, or shared material tags).
+- **Mod chapter**: the mod's milestones (key machines, core items,
+  dimensions, bosses, advancements), laid out by what each needs first.
+- **Quest detail**: description, recipe, prerequisites, sources, a
+  **Show in JEI** button when JEI is installed, and **Ask tutor**, which opens
+  chat with an `/aitutor` question about the quest.
+
+Progress is checked automatically from your inventory, advancements, the
+dimensions you enter, and the items you craft, blocks you use and creatures you
+kill. A finished quest shows a toast and unlocks the quests after it.
+
+`/aitutor <question>` answers questions in chat through an in-process DeepSeek
+client that can look up recipes, uses and mod guides for the installed pack.
 
 ## Setup
 
@@ -16,25 +29,58 @@ cd mc-mod
 .\gradlew.bat runClient
 ```
 
-Put your DeepSeek API key in `config/mctutor.properties` of the game folder
-(`run/` in the dev runtime) as `deepseek.api_key=<key>`.
+The quest graph is built offline from the recipes, registries and
+advancements. With a DeepSeek API key, a second pass also writes each
+chapter's quest titles and descriptions from the mod guides. Put the key in
+`config/mctutor.properties` of the game folder (`run/` in the dev runtime) as
+`deepseek.api_key=<key>`; `/aitutor` needs it too.
 
-## Commands
+## Using it
+
+Open the quest book with **K** or the **Q** button above the inventory. Drag to
+pan, scroll to zoom, click a mod to open its chapter and a quest for its
+details. **Backspace** returns to the pack map. The search box and the
+**Available now** filter dim everything else.
+
+| Node colour | Meaning |
+|---|---|
+| Green | Done (a mod node: every quest done) |
+| Yellow | Available: every prerequisite done |
+| Grey | Locked |
+
+The ring around a mod node shows the share of its quests done.
 
 | Command | What it does |
 |---|---|
+| `/aitutor quests rebuild` | Rebuild the whole quest graph |
+| `/aitutor quests rebuild <modid>` | Rebuild one mod's chapter |
 | `/aitutor <question>` | Ask the tutor |
 | `/mctutor export`, `/mctutor query <id>` | Export the modpack knowledge pack; show recipes and tags for an item or tag |
 | `/mctutordebug` | Print the collected context JSON and prompt |
+
+## Files
+
+| Path | Content |
+|---|---|
+| `config/mctutor/quests/<fingerprint>.json` | The quest graph for one mod set |
+| `config/mctutor/progress/<world>/<player>.json` | Completed quests for one world and player |
+
+A graph is saved per mod set (the `ModpackFingerprint` of mod ids and
+versions). When the mod list changes, the most recent graph is updated: only
+the chapters of added, removed or updated mods are rebuilt, and the other
+chapters keep their text and map position. Progress is stored by quest id,
+apart from the graph, so a rebuilt graph keeps every completed quest whose id
+still exists.
 
 ## Mod guides
 
 Notes on how mods work, written from each mod's wiki, CurseForge page and
 mcmod.cn, are in `mc-mod/src/main/resources/mod_guides/<modid>/` (one folder
 per mod, with a `sources.md` of the pages used). `skipped.txt` lists the
-libraries left without one. Passages for installed mods that match a question
-go into `/aitutor`, which can also search the guides itself. Your own notes go
-in `config/mctutor/mod_guides/<modid>/` (also with a `sources.md`).
+libraries left without one; they get no chapter. Guide passages go into the
+chapter-writing pass and into `/aitutor`, which can also search the guides
+itself. Your own notes go in `config/mctutor/mod_guides/<modid>/` (also with a
+`sources.md`).
 
 To test with release mods in the dev runtime, put the jars in
 `mc-mod/dev-mods/` (see `mc-mod/dev-mods/README.md`).
@@ -46,5 +92,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout.
 ```powershell
 cd mc-mod
 .\gradlew.bat build              # JUnit tests
-.\gradlew.bat runGameTestServer  # in-world GameTests
+.\gradlew.bat runGameTestServer  # 5 in-world GameTests
 ```
+
+The quest GameTests build the graph from the mods loaded in the test server,
+check that every content mod has a chapter and every quest id resolves, and
+that a changed mod set rebuilds only the changed chapter.

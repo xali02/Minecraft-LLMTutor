@@ -1,7 +1,7 @@
 package com.mctutor.client.engine.tool;
 
 import com.google.gson.JsonObject;
-import com.mctutor.agent.knowledge.guide.GuideSection;
+import com.mctutor.knowledge.guide.GuideSection;
 
 import java.util.List;
 import java.util.Objects;

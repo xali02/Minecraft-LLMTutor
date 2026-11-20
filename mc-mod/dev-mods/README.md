@@ -14,11 +14,7 @@ Required dependencies of a mod go here as well.
 Jars dropped into `run/mods/` are not deobfuscated, so most release mods fail
 to load there in the dev runtime.
 
-`InstalledModGameTests` generates extra GameTests when a supported test mod is
-present (currently Farmer's Delight), and `GuideGameTests` generates two when
-a mod with a guide in `src/main/resources/mod_guides/` is present.
-
-Mods without an adapter or guide still load. A loaded mod with neither a guide
+Mods without a guide still load. A loaded mod with neither a guide
 folder nor a line in `mod_guides/skipped.txt` fails the
 `everyLoadedModHasAGuideOrIsSkipped` GameTest, so a mod added here needs one
 of the two.

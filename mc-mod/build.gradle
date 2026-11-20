@@ -147,7 +147,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    // Every jar in dev-mods/ is deobfuscated and loaded at runtime, to test the companion with real mods.
+    // Every jar in dev-mods/ is deobfuscated and loaded at runtime, to test with real mods.
     fileTree(dir: 'dev-mods', include: '*.jar').each { jar ->
         def base = jar.name - '.jar'
         def match = base =~ /^(.+)-(\d[^-]*)$/

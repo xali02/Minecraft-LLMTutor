@@ -11,8 +11,8 @@ import com.mctutor.client.engine.tool.RecipeChainTool;
 import com.mctutor.client.engine.tool.RecipesForItemTool;
 import com.mctutor.client.engine.tool.ToolCall;
 import com.mctutor.client.engine.tool.UsesOfItemTool;
-import com.mctutor.client.http.AiEngineClient;
-import com.mctutor.client.http.AskResponse;
+import com.mctutor.client.engine.TutorEngine;
+import com.mctutor.client.engine.AskResponse;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSourceStack;
@@ -71,7 +71,7 @@ public final class AiTutorClientCommands
 
         sendPlayerMessage(Component.literal("[MCTutor] Asking AI tutor..."));
 
-        AiEngineClient.ask(question, context, AiTutorClientCommands::onToolRound)
+        TutorEngine.ask(question, context, AiTutorClientCommands::onToolRound)
                 .thenAccept(AiTutorClientCommands::onAskSuccess)
                 .exceptionally(error -> {
                     onAskFailure(error);
@@ -123,7 +123,7 @@ public final class AiTutorClientCommands
     private static void onAskFailure(Throwable error)
     {
         Minecraft.getInstance().execute(() -> {
-            String message = AiEngineClient.friendlyError(error);
+            String message = TutorEngine.friendlyError(error);
             sendPlayerMessage(Component.literal("[MCTutor] " + message));
             LOGGER.error("aitutor ask failed", error);
         });

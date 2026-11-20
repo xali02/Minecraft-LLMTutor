@@ -23,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Async client for DeepSeek Chat Completions ({@code POST .../chat/completions}).
- * Does not build prompts or {@link com.mctutor.client.http.AskResponse}.
+ * Does not build prompts or {@link com.mctutor.client.engine.AskResponse}.
  */
 public final class DeepSeekClient
 {

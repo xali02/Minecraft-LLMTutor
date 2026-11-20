@@ -9,5 +9,6 @@ public enum ActivityType{
     CRAFT_ITEM,
     OPEN_CONTAINER,
     CHANGE_DIMENSION,
+    USE_BLOCK,
     DEATH
 }

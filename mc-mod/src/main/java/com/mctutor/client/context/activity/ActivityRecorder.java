@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -107,6 +108,22 @@ public final class ActivityRecorder
         }
 
         LOG.append(ActivityEvent.now(ActivityType.CRAFT_ITEM, itemId.toString(), "x" + crafted.getCount()));
+    }
+
+    /** Right-clicking a block (main hand only, so one click is one event). */
+    @SubscribeEvent
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event)
+    {
+        if (event.getLevel().isClientSide() || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND
+                || !shouldTrack(event.getEntity()))
+        {
+            return;
+        }
+        ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(event.getLevel().getBlockState(event.getPos()).getBlock());
+        if (blockId != null)
+        {
+            LOG.append(ActivityEvent.now(ActivityType.USE_BLOCK, blockId.toString(), ""));
+        }
     }
 
     @SubscribeEvent

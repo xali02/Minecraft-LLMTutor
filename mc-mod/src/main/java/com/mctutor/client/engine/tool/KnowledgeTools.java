@@ -23,13 +23,20 @@ public final class KnowledgeTools
      */
     public static ToolRegistry forIndex(KnowledgeIndex index)
     {
-        if (index == null)
+        return forIndex(index, List.of());
+    }
+
+    /** As above, plus tools that do not need the pack index (the mod guide search). */
+    public static ToolRegistry forIndex(KnowledgeIndex index, List<LlmTool> extra)
+    {
+        List<LlmTool> tools = new java.util.ArrayList<>();
+        if (index != null)
         {
-            return new ToolRegistry(List.of());
+            tools.add(new RecipesForItemTool(index));
+            tools.add(new UsesOfItemTool(index));
+            tools.add(new RecipeChainTool(index));
         }
-        return new ToolRegistry(List.of(
-                new RecipesForItemTool(index),
-                new UsesOfItemTool(index),
-                new RecipeChainTool(index)));
+        tools.addAll(extra);
+        return new ToolRegistry(List.copyOf(tools));
     }
 }

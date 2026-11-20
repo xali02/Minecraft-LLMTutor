@@ -45,6 +45,12 @@ public final class Bm25Index<T>
         return entries.size();
     }
 
+    /** Every document, in insertion order. */
+    public List<T> documents()
+    {
+        return entries.stream().map(Entry::doc).toList();
+    }
+
     public List<Hit<T>> search(String query, int limit)
     {
         List<String> terms = tokenize(query).stream().distinct().toList();

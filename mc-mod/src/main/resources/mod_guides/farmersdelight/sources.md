@@ -1,0 +1,13 @@
+- https://www.curseforge.com/minecraft/mc-mods/farmers-delight
+- https://github.com/vectorwing/FarmersDelight/wiki
+- https://github.com/vectorwing/FarmersDelight/wiki/Getting-Started
+- https://github.com/vectorwing/FarmersDelight/wiki/Cooking-Pot
+- https://github.com/vectorwing/FarmersDelight/wiki/Cutting-Board
+- https://github.com/vectorwing/FarmersDelight/wiki/Stove
+- https://github.com/vectorwing/FarmersDelight/wiki/Skillet
+- https://github.com/vectorwing/FarmersDelight/wiki/Effects
+- https://github.com/vectorwing/FarmersDelight/wiki/Wild-Crops
+- https://github.com/vectorwing/FarmersDelight/wiki/Rich-Soil
+- https://www.mcmod.cn/class/2820.html
+- https://www.mcmod.cn/item/382036.html
+- https://www.mcmod.cn/item/382033.html

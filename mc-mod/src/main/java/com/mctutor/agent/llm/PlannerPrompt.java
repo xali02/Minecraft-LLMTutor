@@ -25,6 +25,11 @@ public final class PlannerPrompt
                 - Use full ids like minecraft:oak_log. Counts are totals for that step.
                 - Prefer few, concrete steps (at most 12). Do not repeat a step that just failed the same way;
                   change the approach (another block variant, get a tool first, look elsewhere) or give up.
+                - Order steps by dependency: get the tool, materials and fuel a step needs before that step
+                  (logs -> planks -> crafting table and sticks -> wooden pickaxe -> stone -> furnace...).
+                  The game also inserts missing tools and materials by itself when a step reports them missing.
+                - Movement opens doors and gates, climbs, and where the player's zone rules allow, breaks or
+                  places blocks to reach a target; a target reported unreachable needs another approach.
                 - If the goal is already satisfied or impossible with these skills, return "done": true and say why
                   in "thought". Never claim something happened that a skill result did not report.
                 - Reply with ONE JSON object and nothing else:

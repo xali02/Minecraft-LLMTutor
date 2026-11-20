@@ -34,6 +34,12 @@ public interface TaskStep
         return 3;
     }
 
+    /** False when the step cannot build a fresh skill, so prerequisites cannot be inserted before a retry. */
+    default boolean retryable()
+    {
+        return true;
+    }
+
     /** A step around one already-built skill instance; it is not retried (skills hold state). */
     static TaskStep once(Skill skill)
     {
@@ -42,6 +48,7 @@ public interface TaskStep
             @Override public String describe() { return skill.describe(); }
             @Override public Skill createSkill(AgentContext context) { return skill; }
             @Override public int maxAttempts() { return 1; }
+            @Override public boolean retryable() { return false; }
         };
     }
 

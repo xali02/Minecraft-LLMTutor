@@ -56,6 +56,33 @@ public final class SmeltSkill implements Skill
     private int waited;
     private int idleTicks;
     private int approachTries;
+    private net.minecraft.world.item.Item missingInput;
+    private int missingCount;
+    private boolean missingFuel;
+    private Item missingMachine;
+
+    /** The machine to craft, after it failed because none was nearby, carried or craftable from the backpack. */
+    public java.util.Optional<Item> missingMachine()
+    {
+        return java.util.Optional.ofNullable(missingMachine);
+    }
+
+    /** The input item and how many more are needed, after a MISSING_MATERIALS failure for input. */
+    public java.util.Optional<net.minecraft.world.item.ItemStack> missingInput()
+    {
+        return missingInput == null ? java.util.Optional.empty()
+                : java.util.Optional.of(new net.minecraft.world.item.ItemStack(missingInput, Math.max(1, missingCount)));
+    }
+
+    public boolean missingFuel()
+    {
+        return missingFuel;
+    }
+
+    public net.minecraft.world.item.Item output()
+    {
+        return output;
+    }
 
     public SmeltSkill(Item output, int count, String kind)
     {
@@ -100,11 +127,14 @@ public final class SmeltSkill implements Skill
         int have = countMatching(context.companion().backpack(), input);
         if (have < batches)
         {
+            missingInput = input.getItems().length > 0 ? input.getItems()[0].getItem() : null;
+            missingCount = batches - have;
             return SkillResult.failure(FailureReason.MISSING_MATERIALS, "needs " + batches + "x "
                     + describe(input) + " to make " + count + "x " + InventoryOps.itemId(output) + ", has " + have);
         }
         if (spec.fuelSlot() >= 0 && fuelNeeded(context).isEmpty())
         {
+            missingFuel = true;
             return SkillResult.failure(FailureReason.MISSING_MATERIALS, "no fuel (coal, charcoal, planks, logs...) for "
                     + batches + " " + kind + " operation(s)");
         }
@@ -176,6 +206,7 @@ public final class SmeltSkill implements Skill
                     return begin(context, new CraftItemSkill(machineItem, 1));
                 }
             }
+            missingMachine = machineItem instanceof BlockItem ? machineItem : null;
             return SkillResult.failure(FailureReason.MISSING_MATERIALS, "no " + kind + " machine within " + SEARCH
                     + " blocks and none carried or craftable (" + spec.blocks() + ")");
         }

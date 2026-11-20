@@ -28,9 +28,58 @@ public final class CombatEvaluator
     {
     }
 
-    /** The companion's own state. {@code escapeRoutes} is the number of safe directions to flee. */
-    public record Self(double health, double maxHealth, double armor, double weaponDamage, int escapeRoutes)
+    /** Enemies targeting us are fought (defensive stance) only once this close. */
+    public static final double DEFEND_RADIUS = 6.0;
+    /** Anything this close is dealt with in every stance. */
+    public static final double CONTACT_RADIUS = 2.5;
+
+    /** How readily the companion fights. */
+    public enum Stance
     {
+        /** Never starts a fight: backs away from attackers, fights only when cornered. */
+        PASSIVE("backs away from attackers; fights only when cornered"),
+        /** Fights what attacks it or the owner once it comes close; ignores the rest. */
+        DEFENSIVE("fights enemies that attack it or you and come close; ignores the rest"),
+        /** Fights every hostile creature within reach. */
+        AGGRESSIVE("fights every hostile creature nearby");
+
+        private final String meaning;
+
+        Stance(String meaning)
+        {
+            this.meaning = meaning;
+        }
+
+        public String meaning()
+        {
+            return meaning;
+        }
+
+        public static Optional<Stance> parse(String text)
+        {
+            if (text == null)
+            {
+                return Optional.empty();
+            }
+            for (Stance stance : values())
+            {
+                if (stance.name().equalsIgnoreCase(text.trim()))
+                {
+                    return Optional.of(stance);
+                }
+            }
+            return Optional.empty();
+        }
+    }
+
+    /** The companion's own state. {@code escapeRoutes} is the number of safe directions to flee. */
+    public record Self(double health, double maxHealth, double armor, double weaponDamage, int escapeRoutes, Stance stance)
+    {
+        /** Aggressive stance: every hostile in range is a target. */
+        public Self(double health, double maxHealth, double armor, double weaponDamage, int escapeRoutes)
+        {
+            this(health, maxHealth, armor, weaponDamage, escapeRoutes, Stance.AGGRESSIVE);
+        }
     }
 
     public record Decision(Action action, Optional<Threat> target, String reason, double risk)
@@ -52,10 +101,12 @@ public final class CombatEvaluator
         List<Threat> relevant = threats.stream()
                 .filter(t -> t.distance() <= ENGAGE_RADIUS || t.targetsUs() || t.targetsOwner())
                 .filter(t -> t.profile().tactic() != CombatProfile.Tactic.AVOID || t.targetsUs() || t.distance() < t.profile().safeDistance())
+                .filter(t -> provoked(self.stance(), t))
                 .toList();
         if (relevant.isEmpty())
         {
-            return new Decision(Action.IGNORE, Optional.empty(), "no relevant threats", 0);
+            return new Decision(Action.IGNORE, Optional.empty(), threats.isEmpty() || self.stance() == Stance.AGGRESSIVE
+                    ? "no relevant threats" : "nothing is attacking (" + self.stance().name().toLowerCase() + " stance)", 0);
         }
         double risk = risk(self, relevant);
         double power = power(self);
@@ -78,6 +129,13 @@ public final class CombatEvaluator
                     + " exceeds strength " + Math.round(power) + " against " + relevant.size() + " enemies", risk);
         }
         Threat target = pickTarget(relevant);
+        if (self.stance() == Stance.PASSIVE)
+        {
+            return canFlee
+                    ? new Decision(Action.KEEP_DISTANCE, Optional.of(target), "passive stance: backing away from "
+                            + target.profile().entityId(), risk)
+                    : new Decision(Action.ENGAGE, Optional.of(target), "passive stance but cornered: fighting back", risk);
+        }
         CombatProfile.Tactic tactic = target.profile().tactic();
         if (tactic == CombatProfile.Tactic.AVOID)
         {
@@ -92,6 +150,23 @@ public final class CombatEvaluator
                     + target.profile().safeDistance() + " blocks", risk);
             default -> new Decision(Action.ENGAGE, Optional.of(target), "melee enemy within reach of our strength", risk);
         };
+    }
+
+    /**
+     * Whether a threat calls for a response in this stance. Aggressive: any. Defensive: it attacks
+     * the owner, attacks us from close by (or from range when it shoots), or is in contact, or is
+     * about to explode. Passive: it attacks us from close by, is in contact, or is about to explode.
+     */
+    static boolean provoked(Stance stance, Threat t)
+    {
+        if (stance == Stance.AGGRESSIVE || t.distance() <= CONTACT_RADIUS || t.primed())
+        {
+            return true;
+        }
+        boolean shooter = t.profile().attack() == CombatProfile.AttackType.RANGED
+                || t.profile().attack() == CombatProfile.AttackType.MAGIC;
+        boolean attacking = t.targetsUs() && (t.distance() <= DEFEND_RADIUS || shooter && t.distance() <= t.profile().attackRange());
+        return stance == Stance.DEFENSIVE ? attacking || t.targetsOwner() : attacking;
     }
 
     /** Enemies attacking the owner or us come first, then the most dangerous per distance. */

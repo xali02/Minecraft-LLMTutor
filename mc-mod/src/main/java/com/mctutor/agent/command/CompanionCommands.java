@@ -70,6 +70,24 @@ public final class CompanionCommands
         return mine.stream().<CompanionEntity>map(c -> c).min((a, b) -> Double.compare(a.distanceToSqr(player), b.distanceToSqr(player)));
     }
 
+    /** The player's companion in a loaded level other than the player's. */
+    public static Optional<CompanionEntity> findCompanionElsewhere(ServerPlayer player)
+    {
+        for (ServerLevel level : player.server.getAllLevels())
+        {
+            if (level == player.serverLevel())
+            {
+                continue;
+            }
+            for (CompanionEntity companion : level.getEntities(AgentRegistry.COMPANION.get(),
+                    c -> c.isAlive() && c.ownerId().map(player.getUUID()::equals).orElse(false)))
+            {
+                return Optional.of(companion);
+            }
+        }
+        return Optional.empty();
+    }
+
     public static CompanionEntity requireCompanion(CommandContext<CommandSourceStack> context)
             throws CommandSyntaxException
     {
@@ -81,12 +99,12 @@ public final class CompanionCommands
     private static int summon(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
     {
         ServerPlayer player = context.getSource().getPlayerOrException();
-        Optional<CompanionEntity> existing = findCompanion(player);
+        Optional<CompanionEntity> existing = findCompanion(player).or(() -> findCompanionElsewhere(player));
         if (existing.isPresent())
         {
-            existing.get().teleportTo(player.getX(), player.getY(), player.getZ());
-            context.getSource().sendSuccess(() -> Component.literal("Companion teleported to you."), false);
-            return 1;
+            boolean moved = com.mctutor.agent.entity.CompanionTravel.bringTo(existing.get(), player.serverLevel(), player.position()).isPresent();
+            context.getSource().sendSuccess(() -> Component.literal(moved ? "Companion teleported to you." : "Could not bring the companion here."), false);
+            return moved ? 1 : 0;
         }
         CompanionEntity companion = AgentRegistry.COMPANION.get().spawn(player.serverLevel(),
                 player.blockPosition(), MobSpawnType.COMMAND);
@@ -124,16 +142,28 @@ public final class CompanionCommands
 
     static void submitAndReport(CommandSourceStack source, CompanionEntity companion, AgentTask task)
     {
+        submitAndReport(source, companion, task, false);
+    }
+
+    /** {@code replace}: a direct order that cancels the current task instead of waiting behind it. */
+    static void submitAndReport(CommandSourceStack source, CompanionEntity companion, AgentTask task, boolean replace)
+    {
         task.onFinished(done -> source.sendSystemMessage(Component.literal(
                 "[task #" + done.id() + " " + done.state() + "] " + done.outcome())));
-        companion.brain().tasks().submit(task);
+        boolean busy = companion.brain().tasks().active().isPresent();
+        companion.brain().tasks().submit(task, replace);
+        if (busy && !replace && companion.brain().tasks().queued().contains(task))
+        {
+            source.sendSuccess(() -> Component.literal("Queued after the current task (#" + task.id() + "); /companion cancel skips the current one."), false);
+        }
     }
 
     private static int follow(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
     {
         CompanionEntity companion = requireCompanion(context);
         ServerPlayer player = context.getSource().getPlayerOrException();
-        runAndReport(context.getSource(), companion, new FollowEntitySkill(player, 3.0, false));
+        submitAndReport(context.getSource(), companion, AgentTask.single("follow " + player.getGameProfile().getName(),
+                AgentTask.PRIORITY_NORMAL, TaskStep.once(new FollowEntitySkill(player, 3.0, false))).openEnded(), true);
         context.getSource().sendSuccess(() -> Component.literal("Following you."), false);
         return 1;
     }
@@ -142,7 +172,8 @@ public final class CompanionCommands
     {
         CompanionEntity companion = requireCompanion(context);
         ServerPlayer player = context.getSource().getPlayerOrException();
-        runAndReport(context.getSource(), companion, new FollowEntitySkill(player, 2.5, true));
+        submitAndReport(context.getSource(), companion, AgentTask.single("come to " + player.getGameProfile().getName(),
+                AgentTask.PRIORITY_NORMAL, TaskStep.once(new FollowEntitySkill(player, 2.5, true))), true);
         return 1;
     }
 
@@ -158,7 +189,8 @@ public final class CompanionCommands
     {
         CompanionEntity companion = requireCompanion(context);
         BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, "pos");
-        runAndReport(context.getSource(), companion, MoveToSkill.toPosition(pos));
+        submitAndReport(context.getSource(), companion, AgentTask.single("go to " + pos.toShortString(),
+                AgentTask.PRIORITY_NORMAL, TaskStep.of("go to " + pos.toShortString(), ctx -> MoveToSkill.toPosition(pos))), true);
         return 1;
     }
 }

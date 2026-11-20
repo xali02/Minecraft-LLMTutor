@@ -33,6 +33,8 @@ public final class ChatService
             "(this is|here is|here's) my (home|base|house)|这(里)?是我的(家|基地|房子)", Pattern.CASE_INSENSITIVE);
 
     private static Function<List<ChatMessage>, CompletableFuture<String>> modelOverride;
+    private static final int GUIDE_PASSAGES = 3;
+    private static final int GUIDE_CHARS = 1500;
 
     private ChatService()
     {
@@ -84,7 +86,8 @@ public final class ChatService
         List<String> skills = SkillCatalog.specs().stream().map(SkillSpec::name).toList();
         String observation = companion.brain().context().observer().describe() + "; carrying " + InventoryOps.describe(companion)
                 + "; current task: " + companion.brain().tasks().describe();
-        List<ChatMessage> prompt = ChatProtocol.build(name, owner, skills, memory, observation, message);
+        String guides = com.mctutor.agent.knowledge.guide.ModGuides.promptBlock(message, GUIDE_PASSAGES, GUIDE_CHARS);
+        List<ChatMessage> prompt = ChatProtocol.build(name, owner, skills, memory, observation, message, guides);
         memory.addTurn("user", message, now);
         MemoryStore.save(companion);
         CompletableFuture<ChatProtocol.Reply> result = new CompletableFuture<>();
@@ -114,15 +117,18 @@ public final class ChatService
             companion.say(reply.reply());
             memory.addTurn("companion", reply.reply(), now);
         }
-        if (reply.goal() != null)
+        boolean replace = reply.now();
+        for (String goal : reply.goals())
         {
             java.util.function.Consumer<String> narrator = thought -> companion.getServer().execute(() -> companion.say(thought));
             LlmPlanner planner = modelOverride != null ? new LlmPlanner(modelOverride, narrator) : LlmPlanner.fromConfig(narrator);
-            AgentTask task = new AgentTask(reply.goal(), AgentTask.PRIORITY_NORMAL, List.of(), planner,
+            AgentTask task = new AgentTask(goal, AgentTask.PRIORITY_NORMAL, List.of(), planner,
                     com.mctutor.agent.command.PlannerCommands.MAX_REPLANS);
             task.onFinished(done -> companion.say("[task #" + done.id() + " " + done.state() + "] " + done.outcome()));
-            companion.brain().tasks().submit(task);
-            memory.addEvent("accepted request: " + reply.goal());
+            // Only the first goal may replace the current task; the rest queue behind it in order.
+            companion.brain().tasks().submit(task, replace);
+            replace = false;
+            memory.addEvent("accepted request: " + goal);
         }
         MemoryStore.save(companion);
         if (memory.needsCompaction())

@@ -1,0 +1,22 @@
+---
+title: Botania: functional flowers
+sources: https://www.curseforge.com/minecraft/mc-mods/botania, https://www.mcmod.cn/class/332.html
+aliases: Botania, 植物魔法, 植魔, functional flora, 功能花
+---
+## How functional flowers get mana
+Functional flowers use mana to do work. Each one links to one Mana Pool and draws mana from it. When placed, it links to the nearest pool, or to the next pool placed if none is close. Re-link it with the Wand of the Forest in Bind Mode if needed. Spreaders cannot power a functional flower directly, so always place a pool nearby. Flowers whose recipe includes a Redstone Root (`botania:redstone_root`, shapeless: redstone plus a fern or grass) can be switched on and off with redstone. Some flowers have a smaller "chibi" version, made by throwing the flower into a pool with an Alchemy Catalyst under it; it does the same job over a smaller area.
+
+## Hopperhock (漏斗花)
+The Hopperhock (`botania:hopperhock`) picks up dropped items near it and puts them into inventories next to it, such as chests. Apothecary recipe: 2 gray petals, 2 light gray petals, a Rune of Air and a Redstone Root, plus seeds. It works without mana, but mana gives it a bigger range. Put item frames on the chests next to it to filter what goes where. Chests with no frame take anything, but labeled chests get priority. A non-empty container such as a Flower Pouch in a glow item frame filters by its contents. Sneak-right-click it with the wand in Function Mode to change the sorting rule. It works well paired with farms, Endoflames and mob drops.
+
+## Jaded Amaranthus and Agricarnation (翡翠苋 / 田园康乃馨)
+The Jaded Amaranthus (`botania:jaded_amaranthus`) uses pool mana to quickly grow mystical flowers on nearby soil, which makes petals renewable. Its recipe uses purple, lime and green petals, a Rune of Spring and a Redstone Root. The Agricarnation (`botania:agricarnation`) turns mana into a fertilizer effect that makes nearby crops and plants grow faster. Its recipe uses 2 lime petals, 1 green petal, 1 yellow petal, a Rune of Spring and a Redstone Root. Both need a Rune of Spring, so make them after you have a Runic Altar and the four elemental runes. Combine the Jaded Amaranthus with a Hopperhock to collect flowers automatically.
+
+## Orechid (凝矿兰)
+The Orechid (`botania:orechid`) uses mana to turn nearby stone into random ores, with rarer ores less often. This gives a renewable ore supply without mining. Its normal recipe is expensive: gray, yellow, green and red petals, a Rune of Pride, a Rune of Greed, a Redstone Root and pixie dust. Pixie dust comes from Alfheim, so the Orechid belongs to the mid or late game. In Garden of Glass (skyblock) mode it is easier to make and more efficient. The Orechid Ignem (`botania:orechid_ignem`) does the same with netherrack to make Nether ores, but only works in the Nether. It uses a lot of mana, so give it a strong generator.
+
+## Rannuncarpus, Exoflame, Clayconia (手掌花 / 冶炼火 / 粘土花)
+The Rannuncarpus (`botania:rannuncarpus`) picks up placeable items near it and places them as blocks in a wide radius. It only places on top of the block type that sits directly under its own soil. Item frames on that block restrict which items it takes, and mana is optional but increases range. Recipe: 2 orange petals, 1 yellow petal, a Rune of Earth and a Redstone Root. The Exoflame (`botania:exoflame`) uses mana to fuel nearby furnaces and make them faster. Its recipe uses red, gray and light gray petals, a Rune of Fire and a Rune of Summer. The Clayconia (`botania:clayconia`) turns nearby sand into clay balls. Its recipe uses light gray, gray and cyan petals and a Rune of Earth.
+
+## Bellethorne, Tangleberrie and other utility flowers (束缚莓)
+The Bellethorne (`botania:bellethorn`) slowly damages living things near it, but not players, which makes it useful in mob farms. The Tangleberrie (`botania:tangleberrie`) keeps nearby animals and monsters inside a circle around it for a small mana cost. The Pollidisiac (`botania:pollidisiac`) feeds dropped food to nearby animals so they breed. The Loonium (`botania:loonium`) uses a lot of mana to summon structure loot, each item held by a strong guardian monster. The Spectranthemum (`botania:spectranthemum`) uses mana to teleport nearby items to a location you bind with the wand (not into unloaded chunks). The Bubbell (`botania:bubbell`) keeps a dome of air open underwater while it has mana. Look these up in the Lexica Botania, under Functional Flora, for their exact recipes.

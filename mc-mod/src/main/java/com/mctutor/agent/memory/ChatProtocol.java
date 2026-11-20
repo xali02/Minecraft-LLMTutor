@@ -18,8 +18,22 @@ public final class ChatProtocol
 {
     public static final int MEMORY_CHARS = 1400;
 
-    public record Reply(String reply, String goal, List<FactExtractor.Extracted> remember, List<String> forget)
+    /**
+     * @param goals separate requests in the order to do them (empty for conversation)
+     * @param now   true when the user wants the current task dropped for these goals
+     */
+    public record Reply(String reply, List<String> goals, boolean now, List<FactExtractor.Extracted> remember, List<String> forget)
     {
+        public Reply(String reply, String goal, List<FactExtractor.Extracted> remember, List<String> forget)
+        {
+            this(reply, goal == null ? List.of() : List.of(goal), false, remember, forget);
+        }
+
+        /** The first goal, or null. */
+        public String goal()
+        {
+            return goals.isEmpty() ? null : goals.get(0);
+        }
     }
 
     private ChatProtocol()
@@ -29,13 +43,27 @@ public final class ChatProtocol
     public static List<ChatMessage> build(String name, String owner, List<String> skills, CompanionMemory memory,
                                           String observation, String message)
     {
+        return build(name, owner, skills, memory, observation, message, "");
+    }
+
+    /**
+     * @param guides mod guide passages retrieved for the message (one per line), or empty; they
+     *               let the companion answer questions about installed mods from their guides
+     */
+    public static List<ChatMessage> build(String name, String owner, List<String> skills, CompanionMemory memory,
+                                          String observation, String message, String guides)
+    {
         String system = "You are " + name + ", a Minecraft companion NPC who belongs to " + owner + ". You talk with "
                 + owner + " and you can act in the world. To act, put a short plain-English goal in \"goal\" (for example "
                 + "\"collect 10 oak logs\", \"build a small house\", \"follow me\", \"smelt 5 iron ingots\"); a planner turns it "
-                + "into these skills: " + String.join(", ", skills) + ". Leave \"goal\" null for plain conversation or questions. "
+                + "into these skills: " + String.join(", ", skills) + ". The planner works out tools and materials a goal needs. "
+                + "When the user asks for several separate things, put them in \"goals\" as a list in the order to do them "
+                + "instead of \"goal\". New requests wait until the current task is done; set \"now\": true only when the user "
+                + "says to stop or drop what you are doing. Leave \"goal\" null for plain conversation or questions. "
                 + "Reply briefly (one or two sentences) in the language the user writes in, in character, and never claim to have "
                 + "done something you only plan to do. Use the memory below to stay consistent with what you were told before.\n"
-                + "Answer ONLY with JSON: {\"reply\": string, \"goal\": string or null, \"remember\": [{\"key\": string, \"text\": string}], "
+                + "Answer ONLY with JSON: {\"reply\": string, \"goal\": string or null, \"goals\": [string] (optional), "
+                + "\"now\": boolean (optional), \"remember\": [{\"key\": string, \"text\": string}], "
                 + "\"forget\": [string]}. Put in \"remember\" only lasting facts worth recalling later (names, preferences, promises, "
                 + "requests, places), each as one short third-person sentence with a stable key such as \"user.name\" or "
                 + "\"likes.wool_colour\"; use [] for small talk. Put keys the user asks you to forget in \"forget\".";
@@ -46,6 +74,11 @@ public final class ChatProtocol
             user.append("Memory:\n").append(block);
         }
         user.append("Now: ").append(observation).append('\n');
+        if (guides != null && !guides.isBlank())
+        {
+            user.append("Mod guides (notes on the installed mods; when the user asks how a modded thing works, answer from "
+                    + "these rather than from memory, and say so if they do not cover it):\n").append(guides.strip()).append('\n');
+        }
         List<CompanionMemory.Turn> recent = memory.recent();
         if (!recent.isEmpty())
         {
@@ -93,8 +126,20 @@ public final class ChatProtocol
                 }
                 List<String> forget = new ArrayList<>();
                 array(o, "forget").forEach(e -> forget.add(e.getAsString()));
-                return new Reply(reply, goal == null || goal.isEmpty() || goal.equalsIgnoreCase("null") ? null : goal,
-                        List.copyOf(remember), List.copyOf(forget));
+                List<String> goals = new ArrayList<>();
+                for (JsonElement e : array(o, "goals"))
+                {
+                    if (e.isJsonPrimitive())
+                    {
+                        addGoal(goals, e.getAsString());
+                    }
+                }
+                if (goals.isEmpty() && goal != null)
+                {
+                    addGoal(goals, goal);
+                }
+                boolean now = o.has("now") && o.get("now").isJsonPrimitive() && o.get("now").getAsBoolean();
+                return new Reply(reply, List.copyOf(goals), now && !goals.isEmpty(), List.copyOf(remember), List.copyOf(forget));
             }
             catch (RuntimeException ignored)
             {
@@ -102,6 +147,18 @@ public final class ChatProtocol
             }
         }
         return new Reply(text, null, List.of(), List.of());
+    }
+
+    /** At most this many goals are taken from one reply. */
+    public static final int MAX_GOALS = 5;
+
+    private static void addGoal(List<String> goals, String text)
+    {
+        String goal = text == null ? "" : text.trim();
+        if (!goal.isEmpty() && !goal.equalsIgnoreCase("null") && goals.size() < MAX_GOALS && !goals.contains(goal))
+        {
+            goals.add(goal);
+        }
     }
 
     private static JsonArray array(JsonObject o, String key)

@@ -19,6 +19,9 @@ public final class MoveToSkill implements Skill
     private final boolean checkTargetRisk;
     private final NavigationDriver driver;
     private int timeout;
+    private boolean detours;
+    private boolean detourTried;
+    private com.mctutor.agent.navigation.RouteSkill detour;
 
     public MoveToSkill(BlockPos target, double range, boolean checkTargetRisk)
     {
@@ -36,13 +39,13 @@ public final class MoveToSkill implements Skill
 
     public static MoveToSkill toPosition(BlockPos target)
     {
-        return new MoveToSkill(target, 1.5, true);
+        return new MoveToSkill(target, 1.5, true).withDetours();
     }
 
     /** NavigateToBlock: approach a block (which is usually solid, so its own cell is not checked). */
     public static MoveToSkill toBlock(BlockPos block)
     {
-        return new MoveToSkill(block, 2.5, false);
+        return new MoveToSkill(block, 2.5, false).withDetours();
     }
 
     @Override
@@ -81,15 +84,59 @@ public final class MoveToSkill implements Skill
                 : SkillResult.running();
     }
 
+    /**
+     * When walking fails (no path, walled off, stuck), plan a detour that may open doors, climb,
+     * break or place blocks where the zone rules allow. Used by the static factories.
+     */
+    public MoveToSkill withDetours()
+    {
+        this.detours = true;
+        return this;
+    }
+
     @Override
     public SkillResult tick(AgentContext context)
     {
+        if (detour != null)
+        {
+            SkillResult result = detour.tick(context);
+            if (!result.isTerminal())
+            {
+                return SkillResult.running();
+            }
+            detour.stop(context);
+            detour = null;
+            if (!result.succeeded())
+            {
+                return result;
+            }
+            return arrived(context) ? SkillResult.success("reached " + context.companion().blockPosition().toShortString()
+                    + " by " + result.message()) : SkillResult.running();
+        }
         if (arrived(context))
         {
             return SkillResult.success("reached " + context.companion().blockPosition().toShortString());
         }
-        return driver.drive(context.companion(), target, (int) Math.floor(range),
+        SkillResult driving = driver.drive(context.companion(), target, (int) Math.floor(range),
                 () -> Math.sqrt(context.companion().distanceToSqr(Vec3.atBottomCenterOf(target))));
+        if (detours && !detourTried && driving.isTerminal()
+                && (driving.reason() == FailureReason.NO_PATH || driving.reason() == FailureReason.UNREACHABLE))
+        {
+            detourTried = true;
+            driver.stop(context.companion());
+            detour = new com.mctutor.agent.navigation.RouteSkill(target, range);
+            timeout += detour.timeoutTicks();
+            SkillResult first = detour.start(context);
+            if (first.isTerminal())
+            {
+                detour.stop(context);
+                detour = null;
+                return first.succeeded() ? SkillResult.running()
+                        : SkillResult.failure(first.reason(), driving.message() + "; " + first.message());
+            }
+            return SkillResult.running();
+        }
+        return driving;
     }
 
     private boolean arrived(AgentContext context)
@@ -100,6 +147,10 @@ public final class MoveToSkill implements Skill
     @Override
     public void stop(AgentContext context)
     {
+        if (detour != null)
+        {
+            detour.stop(context);
+        }
         driver.stop(context.companion());
     }
 }

@@ -1,0 +1,25 @@
+---
+title: Tinkers' Construct: tools, repair and modifiers
+sources: https://slimeknights.github.io/docs/gameplay/tinkers-construct-3/, https://slimeknights.github.io/docs/books/1.20/materials-and-you/, https://slimeknights.github.io/docs/books/1.20/puny-smelting/, https://slimeknights.github.io/docs/books/1.20/mighty-smelting/, https://www.mcmod.cn/class/3725.html
+aliases: Tinkers' Construct, TiC, TConstruct, 匠魂, 匠魂3, modifiers, 强化, tinker tools, 匠魂工具
+---
+## Materials and traits
+Each part's material changes the tool's stats, such as durability, mining speed, mining tier and attack damage, and adds a material trait. Tools also get tool traits from their type; the pickaxe, for example, comes with Pierce. Tier 1 materials (wood, stone, flint, bone and similar) are shaped in the part builder. Tier 2 metals (iron, copper and others) are cast from molten metal. Tier 3 includes the smeltery alloys, and tier 4 includes Nether materials like cobalt. Hover over a material in the part builder, or read the guide books, to compare stats. The usual early upgrade is to keep a wooden or bone handle and cast a metal head.
+
+## Repairing tools and repair kits (修补件)
+Tinker tools never break for good. At zero durability they stop working until you repair them. To repair, put the tool in the tinker station or Tinker's Anvil and add the material its head is made of: for example, an iron ingot for an iron pick head, or cobblestone for stone. A repair kit (`tconstruct:repair_kit`) is a part made in the part builder or by casting (with a repair kit cast). It stores a set amount of repair in ingots, and you can use it on a tool in your inventory or combine the two in a crafting grid. Common mistake: trying to repair on a vanilla anvil or with the wrong material. Tools that carry overslime can also be topped up with slime items.
+
+## Modifier slots: upgrades, abilities, slotless
+Modifiers come in several kinds. Upgrades are steady improvements, and most tools start with about 3 upgrade slots. Abilities change how a tool behaves (silky, autosmelt, dual wielding and others); nearly every tool starts with 1 ability slot and can gain at most 2 more. Armor also has defense modifiers. Slotless modifiers take no slot, and some of them give extra slots. You apply most modifiers by putting the tool plus the ingredients in the tinker station. Plan your slots before you start: each upgrade uses one slot, even when it has several levels.
+
+## Common modifier recipes
+These recipe details come from this version's data. Haste: redstone dust, an upgrade slot, 45 redstone per level, up to level 5 (redstone blocks count for more). Diamond: one diamond plus an upgrade slot, for extra durability and stats. Emerald works the same way with an emerald. Netherite: a netherite upgrade smithing template plus a netherite ingot. Reinforced: emerald reinforcements (`tconstruct:emerald_reinforcement`), 4 per level, up to level 5. Silky (Silk Touch): 5 silky cloth (`tconstruct:silky_cloth`) and an ability slot. Autosmelt: a raw ore, a blast furnace, an ingot and two coal blocks, in an ability slot. Sharpness, smite, knockback and other upgrades are also listed in JEI.
+
+## Modifier worktable (强化调配台)
+The modifier worktable (`tconstruct:modifier_worktable`) handles advanced modifier jobs that the tinker station cannot do. The main one is removing modifiers from a tool, so you can free a slot. It also sets up some special modifiers. Recipe: three seared blocks in the top row, with stone-type blocks (stone, granite, diorite, andesite, deepslate, basalt and similar) in the side columns of the two rows below. Puny Smelting covers it in the melter tier. Use it when you added the wrong upgrade and want the slot back.
+
+## Tinker's Anvil and broad tools (工匠砧)
+The Tinker's Anvil (`tconstruct:tinkers_anvil`) replaces the tinker station once you can make alloys. It can join four or five parts, so it can build broad tools. These include the sledge hammer (`tconstruct:sledge_hammer`), vein hammer, excavator, broad axe, scythe and cleaver, which mine an area or hit many targets at once. It can also apply the strongest modifiers and rename a tool while modifying it. Recipe: three alloy or netherite blocks in the top row (slimesteel, rose gold, amethyst bronze, pig iron, manyullyn, hepatizon and others), one seared block in the middle, and three seared blocks on the bottom. Broad tools need large parts, such as `tconstruct:large_plate`, `tconstruct:tough_handle` and `tconstruct:hammer_head`.
+
+## Armor (Traveler's and Plate)
+Tinkers' armor comes in two styles. Traveler's gear, such as Traveler's Goggles (`tconstruct:travelers_helmet`), has more room for ability modifiers. Plate armor, such as `tconstruct:plate_chestplate`, puts more into defense. You can mix pieces of both. Plate armor parts are cast with armor plating casts, and those casts can only be made as sand casts in the part builder. Armor takes defense modifiers like protection types and knockback resistance, plus upgrades like feather falling. Puny Smelting lists the tier 2 armor materials and armor upgrades.

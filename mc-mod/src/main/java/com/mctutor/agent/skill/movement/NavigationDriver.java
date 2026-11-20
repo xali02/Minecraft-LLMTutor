@@ -29,6 +29,7 @@ final class NavigationDriver
     private int partialAtEnd;
 
     private final boolean allowOneWayDrops;
+    private final com.mctutor.agent.navigation.DoorHelper doors = new com.mctutor.agent.navigation.DoorHelper();
 
     NavigationDriver(double speed)
     {
@@ -93,6 +94,7 @@ final class NavigationDriver
             lastGoal = goal;
             companion.getNavigation().moveTo(path, speed);
         }
+        doors.tick(companion, companion.getNavigation().getPath());
         if (ticks % STUCK_WINDOW == 0)
         {
             double now = distance.get();
@@ -121,5 +123,6 @@ final class NavigationDriver
     void stop(CompanionEntity companion)
     {
         companion.getNavigation().stop();
+        doors.release(companion);
     }
 }

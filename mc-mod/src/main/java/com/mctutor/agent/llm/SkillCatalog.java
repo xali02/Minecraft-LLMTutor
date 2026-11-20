@@ -110,6 +110,63 @@ public final class SkillCatalog
                     return TaskStep.of("deposit at " + pos.toShortString(),
                             ctx -> InventorySkills.transfer(pos, null, Integer.MAX_VALUE, true));
                 });
+        register(new SkillSpec("withdraw_item", "take items out of the chest or container at x,y,z", List.of(
+                        Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 2304, true, ""),
+                        Param.integer("x", -30_000_000, 30_000_000, true, ""),
+                        Param.integer("y", -64, 320, true, ""),
+                        Param.integer("z", -30_000_000, 30_000_000, true, ""))),
+                (step, context) ->
+                {
+                    BlockPos pos = position(step);
+                    return TaskStep.of("withdraw " + step.intArg("count", 1) + "x " + step.stringArg("item") + " at " + pos.toShortString(),
+                            ctx -> InventorySkills.transfer(pos, item(step), step.intArg("count", 1), false));
+                });
+        register(new SkillSpec("give_to_owner", "walk to the player and hand over items from the backpack", List.of(
+                        Param.id("item", Type.ITEM_ID, true, ""), Param.integer("count", 1, 2304, true, ""))),
+                (step, context) -> TaskStep.of("give " + step.intArg("count", 1) + "x " + step.stringArg("item"), ctx -> owner(ctx)
+                        .<com.mctutor.agent.skill.Skill>map(p -> new com.mctutor.agent.skill.inventory.GiveItemSkill(p, item(step), step.intArg("count", 1)))
+                        .orElseGet(() -> SimpleMovementSkills.stop())));
+        register(new SkillSpec("use_block", "right-click the block at x,y,z as a player would, optionally holding an item first "
+                        + "(levers, buttons, doors, composters, beds, modded machines that take an item)", List.of(
+                        Param.integer("x", -30_000_000, 30_000_000, true, ""),
+                        Param.integer("y", -64, 320, true, ""),
+                        Param.integer("z", -30_000_000, 30_000_000, true, ""),
+                        Param.id("item", Type.ITEM_ID, false, "item to hold while clicking"))),
+                (step, context) ->
+                {
+                    BlockPos pos = position(step);
+                    Item holding = step.stringArg("item") == null || step.stringArg("item").isBlank() ? null : item(step);
+                    return TaskStep.of("use block at " + pos.toShortString(),
+                            ctx -> new com.mctutor.agent.skill.block.UseBlockSkill(pos, holding));
+                });
+        register(new SkillSpec("place_block", "place one block from the backpack at x,y,z", List.of(
+                        Param.id("block", Type.BLOCK_ID, true, ""),
+                        Param.integer("x", -30_000_000, 30_000_000, true, ""),
+                        Param.integer("y", -64, 320, true, ""),
+                        Param.integer("z", -30_000_000, 30_000_000, true, ""))),
+                (step, context) ->
+                {
+                    BlockPos pos = position(step);
+                    net.minecraft.world.level.block.Block block = ForgeRegistries.BLOCKS.getValue(new ResourceLocation(step.stringArg("block")));
+                    return TaskStep.of("place " + step.stringArg("block") + " at " + pos.toShortString(),
+                            ctx -> new com.mctutor.agent.skill.block.PlaceBlockSkill(pos, block.defaultBlockState(), false));
+                });
+        register(new SkillSpec("harvest_crops", "harvest fully grown crops nearby (vanilla and modded), collect the drops and replant",
+                        List.of(Param.integer("radius", 2, 24, false, "default 8"), Param.integer("count", 1, 256, false, "default 64"),
+                                Param.integer("replant", 0, 1, false, "1 (default) to replant, 0 not to"))),
+                (step, context) -> TaskStep.of("harvest crops", ctx -> new com.mctutor.agent.skill.block.HarvestCropsSkill(
+                        step.intArg("radius", 8), step.intArg("count", 64), step.intArg("replant", 1) == 1)));
+        register(new SkillSpec("eat_food", "eat safe food from the backpack until health is full", List.of()),
+                (step, context) -> TaskStep.of("eat food", ctx -> new com.mctutor.agent.skill.inventory.EatFoodSkill()));
+        register(new SkillSpec("wait", "stand still for some seconds (a furnace to finish, crops to grow)",
+                        List.of(Param.integer("seconds", 1, 300, true, ""))),
+                (step, context) -> TaskStep.of("wait " + step.intArg("seconds", 5) + "s",
+                        ctx -> new com.mctutor.agent.skill.movement.WaitSkill(step.intArg("seconds", 5) * 20)));
+    }
+
+    private static BlockPos position(PlanValidator.PlannedStep step)
+    {
+        return new BlockPos(step.intArg("x", 0), step.intArg("y", 0), step.intArg("z", 0));
     }
 
     private SkillCatalog()

@@ -71,13 +71,26 @@ public final class CollectItemsSkill implements Skill
                             && context.companion().wantsToPickUp(item.getItem()));
             if (items.isEmpty())
             {
+                // Fresh drops cannot be picked up for a few ticks; wait for them rather than leave them behind.
+                boolean settling = !context.level().getEntitiesOfClass(ItemEntity.class, context.companion().getBoundingBox().inflate(radius),
+                        item -> item.isAlive() && filter.test(item) && item.hasPickUpDelay()
+                                && context.companion().wantsToPickUp(item.getItem())).isEmpty();
+                if (settling)
+                {
+                    return SkillResult.running();
+                }
                 return SkillResult.success("collected " + pickedUp + " dropped item stack(s)");
             }
             ItemEntity nearest = items.stream().min(Comparator.comparingDouble(context.companion()::distanceToSqr)).get();
             if (nearest != target)
             {
                 target = nearest;
-                move = new MoveToSkill(target.blockPosition(), 0.7, false);
+                if (move != null)
+                {
+                    move.stop(context);
+                }
+                // The cell the item lies in: an item on a lower-than-full block (farmland, path) sits inside that block's cell.
+                move = new MoveToSkill(net.minecraft.core.BlockPos.containing(target.getX(), target.getY() + 0.25, target.getZ()), 0.7, false).withDetours();
                 move.start(context);
             }
             retargetAt = ticks + 20;

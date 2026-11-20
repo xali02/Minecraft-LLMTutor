@@ -99,8 +99,7 @@ public final class AdapterCommands
 
     private static int smelt(CommandContext<CommandSourceStack> context, String kind) throws CommandSyntaxException
     {
-        var companion = CompanionCommands.requireCompanion(context);
-        CompanionCommands.runAndReport(context.getSource(), companion, new SmeltSkill(
+        InventoryCommands.retryable(context, () -> new SmeltSkill(
                 ItemArgument.getItem(context, "item").getItem(), IntegerArgumentType.getInteger(context, "count"), kind));
         return 1;
     }

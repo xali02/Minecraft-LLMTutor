@@ -31,14 +31,35 @@ public final class GatherBlocksSkill implements Skill
     private MineBlockSkill current;
     private int mined;
     private int failuresInRow;
-    private final CollectItemsSkill sweep = new CollectItemsSkill(5, item -> true, 100);
+    private CollectItemsSkill sweep = new CollectItemsSkill(5, item -> true, 100);
     private boolean swept;
+    /** Blocks an earlier attempt broke without collecting the drops (it was interrupted). */
+    private final java.util.ArrayDeque<BlockPos> dropSites = new java.util.ArrayDeque<>();
+    private final java.util.List<BlockPos> uncollected = new java.util.ArrayList<>();
+    private boolean helperOptional;
     private final int exploreDistance;
     private com.mctutor.agent.skill.Skill helper;
     private boolean explored;
     private boolean triedRoom;
     private BlockPos hinted;
     private String lastFailure = "";
+    private com.mctutor.agent.zone.ZoneRules zones;
+    private net.minecraft.world.level.block.state.BlockState needsToolFor;
+
+    private com.mctutor.agent.zone.ZoneRules zones(AgentContext context)
+    {
+        if (zones == null)
+        {
+            zones = com.mctutor.agent.zone.ZoneRules.of(context.companion());
+        }
+        return zones;
+    }
+
+    /** The block that could not be harvested with any carried tool, after a WRONG_TOOL failure. */
+    public Optional<net.minecraft.world.level.block.state.BlockState> needsToolFor()
+    {
+        return Optional.ofNullable(needsToolFor);
+    }
 
     public GatherBlocksSkill(BlockMatcher matcher, int count, int radius)
     {
@@ -48,10 +69,28 @@ public final class GatherBlocksSkill implements Skill
     /** @param exploreDistance when nothing is in range, explore up to this far once (0 = never) */
     public GatherBlocksSkill(BlockMatcher matcher, int count, int radius, int exploreDistance)
     {
+        this(matcher, count, radius, exploreDistance, java.util.List.of());
+    }
+
+    /**
+     * @param count     blocks still to mine (0 = only collect the drops at {@code dropSites})
+     * @param dropSites where an earlier attempt broke blocks but was interrupted before collecting
+     */
+    public GatherBlocksSkill(BlockMatcher matcher, int count, int radius, int exploreDistance, java.util.Collection<BlockPos> dropSites)
+    {
         this.exploreDistance = Math.max(0, exploreDistance);
         this.matcher = matcher;
-        this.count = Math.max(1, count);
+        this.count = Math.max(0, count);
         this.radius = Math.max(1, radius);
+        this.dropSites.addAll(dropSites);
+    }
+
+    /** Drop sites still to visit: blocks broken without their drops collected, plus sites not reached yet. */
+    public java.util.List<BlockPos> uncollected()
+    {
+        java.util.List<BlockPos> out = new java.util.ArrayList<>(uncollected);
+        out.addAll(dropSites);
+        return out;
     }
 
     @Override public String name() { return "gather_blocks"; }
@@ -78,7 +117,7 @@ public final class GatherBlocksSkill implements Skill
     @Override
     public SkillResult tick(AgentContext context)
     {
-        if (!swept)
+        if (!swept && helper == null)
         {
             // Pick up drops left by an earlier, interrupted attempt before looking for new blocks.
             swept = sweep.tick(context).isTerminal();
@@ -87,6 +126,15 @@ public final class GatherBlocksSkill implements Skill
                 sweep.stop(context);
             }
             return SkillResult.running();
+        }
+        if (helper == null && !dropSites.isEmpty())
+        {
+            // Walk back to where drops were left, then sweep there.
+            BlockPos site = dropSites.poll();
+            swept = false;
+            sweep = new CollectItemsSkill(5, item -> true, 100);
+            helperOptional = true;
+            return startHelper(context, new com.mctutor.agent.skill.movement.MoveToSkill(site, 2.0, false).withDetours());
         }
         if (helper != null)
         {
@@ -98,6 +146,11 @@ public final class GatherBlocksSkill implements Skill
             helper.stop(context);
             com.mctutor.agent.skill.Skill finished = helper;
             helper = null;
+            if (helperOptional)
+            {
+                helperOptional = false; // a drop site that cannot be reached is not worth failing over
+                return SkillResult.running();
+            }
             if (!result.succeeded())
             {
                 return SkillResult.failure(result.reason(), result.message() + "; mined " + mined + "/" + count
@@ -115,11 +168,19 @@ public final class GatherBlocksSkill implements Skill
         }
         if (current == null)
         {
+            if (mined >= count && !uncollected.isEmpty())
+            {
+                // Some blocks broke but their drops were not picked up: fetch them before finishing.
+                dropSites.addAll(uncollected);
+                uncollected.clear();
+                return SkillResult.running();
+            }
             if (mined >= count)
             {
                 return SkillResult.success("mined " + mined + "x " + matcher.label() + ", collected " + collectedText());
             }
-            if (hinted != null && matcher.test(context.level().getBlockState(hinted)) && !skip.contains(hinted))
+            if (hinted != null && matcher.test(context.level().getBlockState(hinted)) && !skip.contains(hinted)
+                    && zones(context).mayHarvest(hinted))
             {
                 // Exploration saw this block from further away than our own search radius.
                 BlockPos target = hinted;
@@ -130,11 +191,11 @@ public final class GatherBlocksSkill implements Skill
             }
             Optional<BlockPos> next = context.observer().findNearestBlock("gather:" + matcher.label(),
                     state -> matcher.test(state), radius)
-                    .filter(pos -> !skip.contains(pos));
+                    .filter(pos -> !skip.contains(pos) && zones(context).mayHarvest(pos));
             if (next.isEmpty())
             {
                 next = context.observer().findBlocks(matcher, radius, 64).stream()
-                        .filter(pos -> !skip.contains(pos)).findFirst();
+                        .filter(pos -> !skip.contains(pos) && zones(context).mayHarvest(pos)).findFirst();
             }
             if (next.isEmpty() && exploreDistance > 0 && !explored)
             {
@@ -165,6 +226,8 @@ public final class GatherBlocksSkill implements Skill
         MineBlockSkill done = current;
         current = null;
         done.collected(context.companion()).forEach((item, n) -> collected.merge(item, n, Integer::sum));
+        com.mojang.logging.LogUtils.getLogger().debug("Companion {} mine_block {} -> {} (collected {})", context.companion().getId(),
+                done.pos().toShortString(), result, done.collected(context.companion()));
         done.stop(context);
         if (result.succeeded())
         {
@@ -176,6 +239,7 @@ public final class GatherBlocksSkill implements Skill
         if (done.broken())
         {
             mined++; // the block is gone even though its drops were not all collected
+            uncollected.add(done.pos());
         }
         lastFailure = result.toString();
         BlockPos failedAt = done.pos();
@@ -187,6 +251,10 @@ public final class GatherBlocksSkill implements Skill
         {
             triedRoom = true;
             return startHelper(context, new com.mctutor.agent.skill.inventory.MakeRoomSkill(2, collected.keySet()));
+        }
+        if (result.reason() == FailureReason.WRONG_TOOL)
+        {
+            needsToolFor = done.targetState();
         }
         if (result.reason() == FailureReason.WRONG_TOOL || result.reason() == FailureReason.INVENTORY_FULL
                 || ++failuresInRow >= MAX_FAILURES)
@@ -206,6 +274,11 @@ public final class GatherBlocksSkill implements Skill
         {
             helper = null;
             skill.stop(context);
+            if (!first.succeeded() && helperOptional)
+            {
+                helperOptional = false;
+                return SkillResult.running();
+            }
             return first.succeeded() ? SkillResult.running()
                     : SkillResult.failure(first.reason(), first.message() + "; mined " + mined + "/" + count);
         }
@@ -234,6 +307,10 @@ public final class GatherBlocksSkill implements Skill
         }
         if (current != null)
         {
+            if (current.broken() && current.collected(context.companion()).values().stream().mapToInt(Integer::intValue).sum() == 0)
+            {
+                uncollected.add(current.pos());
+            }
             if (current.broken())
             {
                 mined++;

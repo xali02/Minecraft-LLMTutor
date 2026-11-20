@@ -28,6 +28,8 @@ public final class PlannerKnowledge
 {
     private static final int MAX_FACTS = 12;
     private static final int RETRIEVED = 6;
+    private static final int GUIDES = 2;
+    private static final int GUIDE_CHARS = 500;
 
     private PlannerKnowledge()
     {
@@ -56,10 +58,28 @@ public final class PlannerKnowledge
                 break;
             }
         }
+        // Index documents for the ids the goal names come first, so a large modpack's near matches
+        // cannot crowd out how to make the very item asked for.
+        int named = 0;
+        for (ResourceLocation id : mentionedIds(goal))
+        {
+            for (var doc : com.mctutor.agent.knowledge.ModKnowledgeBase.byId(context.level(), id.toString()))
+            {
+                if (named++ < RETRIEVED)
+                {
+                    facts.add("[kb] " + doc.text());
+                }
+            }
+        }
         // Retrieved knowledge covers modded content and names the exact-id lookup cannot resolve.
         for (var hit : com.mctutor.agent.knowledge.ModKnowledgeBase.search(context.level(), goal, RETRIEVED))
         {
             facts.add("[kb] " + hit.doc().text());
+        }
+        // How installed mods work (machines, progression), from the mod guides.
+        for (var section : com.mctutor.agent.knowledge.guide.ModGuides.search(goal, GUIDES))
+        {
+            facts.add(section.render(GUIDE_CHARS));
         }
         // Places the companion remembers (home, built structures) so goals like "go home" resolve.
         com.mctutor.agent.memory.MemoryStore.of(context.companion()).places().forEach((name, place) ->

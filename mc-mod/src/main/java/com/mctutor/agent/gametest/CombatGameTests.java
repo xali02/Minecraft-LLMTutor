@@ -42,6 +42,8 @@ public final class CombatGameTests
     {
         CompanionEntity companion = CompanionGameTests.spawnCompanion(helper, new BlockPos(3, 2, 8));
         companion.brain().threats().setEnabled(false);
+        // Tactics per creature; the stance filter (who to fight at all) is tested separately.
+        com.mctutor.agent.memory.MemoryStore.of(companion).setStance("aggressive");
         companion.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
         Mob mob = hostile(helper, type, new BlockPos(8, 2, 8));
         mob.setNoAi(true);
@@ -120,7 +122,11 @@ public final class CombatGameTests
                 .thenWaitUntil(() -> helper.assertTrue(companion.countItem(Items.COAL) >= 1, "first coal not mined"))
                 .thenExecute(() ->
                 {
-                    zombie.set(hostile(helper, EntityType.ZOMBIE, new BlockPos(12, 2, 8)));
+                    // Next to the companion: from across the arena the zombie could arrive after the
+                    // second coal is already mined, and mining would finish without being interrupted.
+                    BlockPos near = helper.relativePos(companion.blockPosition());
+                    BlockPos spawn = new BlockPos(Math.min(13, near.getX() + 4), 2, Math.max(2, Math.min(13, near.getZ())));
+                    zombie.set(hostile(helper, EntityType.ZOMBIE, spawn));
                     zombie.get().setTarget(companion);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(mining.state() == AgentTask.State.SUSPENDED,

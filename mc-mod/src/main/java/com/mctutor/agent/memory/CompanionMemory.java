@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.mctutor.agent.zone.ZonePolicy;
+
 /**
  * What one companion remembers, kept small on purpose so it can go into every chat prompt:
  * condensed facts about the user (name, likes, instructions), a rolling summary of older
@@ -61,6 +63,9 @@ public final class CompanionMemory
     private final Map<String, Place> places = new LinkedHashMap<>();
     private final List<String> events = new ArrayList<>();
     private final Map<String, Integer> counters = new LinkedHashMap<>();
+    private List<ZonePolicy.Zone> zones = new ArrayList<>();
+    private String zoneMode = "auto";
+    private String stance = "defensive";
 
     /** Adds or refreshes a fact; the key decides what counts as the same fact. Returns true if it is new or changed. */
     public synchronized boolean remember(String key, String text, long now)
@@ -183,6 +188,67 @@ public final class CompanionMemory
         return Map.copyOf(counters);
     }
 
+    public static final int MAX_ZONES = 16;
+
+    /** Adds or replaces a zone by name. */
+    public synchronized void setZone(ZonePolicy.Zone zone)
+    {
+        zones().removeIf(z -> z.name().equals(zone.name()));
+        zones.add(zone);
+        while (zones.size() > MAX_ZONES)
+        {
+            zones.remove(0);
+        }
+    }
+
+    public synchronized boolean removeZone(String name)
+    {
+        return zones().removeIf(z -> z.name().equals(name));
+    }
+
+    public synchronized List<ZonePolicy.Zone> zoneList()
+    {
+        return List.copyOf(zones());
+    }
+
+    private List<ZonePolicy.Zone> zones()
+    {
+        if (zones == null)
+        {
+            zones = new ArrayList<>(); // memory files written before zones existed
+        }
+        return zones;
+    }
+
+    public synchronized ZonePolicy.Mode zoneMode()
+    {
+        return ZonePolicy.Mode.parse(zoneMode).orElse(ZonePolicy.Mode.AUTO);
+    }
+
+    public synchronized void setZoneMode(ZonePolicy.Mode mode)
+    {
+        zoneMode = mode.id();
+    }
+
+    /** Combat stance id: passive, defensive or aggressive. */
+    public synchronized String stance()
+    {
+        return stance == null || stance.isBlank() ? "defensive" : stance;
+    }
+
+    public synchronized void setStance(String stance)
+    {
+        this.stance = stance;
+    }
+
+    /** Remembered places as zone landmarks. */
+    public synchronized List<ZonePolicy.Landmark> landmarks()
+    {
+        List<ZonePolicy.Landmark> out = new ArrayList<>();
+        places.forEach((name, p) -> out.add(new ZonePolicy.Landmark(name, p.dimension(), p.x(), p.y(), p.z())));
+        return out;
+    }
+
     /**
      * Compact memory text for a prompt, newest information first, cut at {@code maxChars}. Facts and
      * places come before events because they are what makes the companion seem to remember.
@@ -200,6 +266,11 @@ public final class CompanionMemory
         {
             out.append("Known places:\n");
             places.forEach((name, p) -> out.append("- ").append(name).append(": ").append(p.describe()).append('\n'));
+        }
+        if (!zones().isEmpty())
+        {
+            out.append("Areas (").append(zoneMode().id()).append(" mode):\n");
+            zones.forEach(z -> out.append("- ").append(z.describe()).append('\n'));
         }
         if (!summary.isBlank())
         {

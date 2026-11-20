@@ -39,7 +39,28 @@ public final class TestSpawns
             mob.setPersistenceRequired();
         }
         helper.getLevel().addFreshEntity(entity);
+        SPAWNED.computeIfAbsent(helper, h -> new java.util.ArrayList<>()).add(entity);
         return entity;
+    }
+
+    private static final java.util.Map<GameTestHelper, java.util.List<Entity>> SPAWNED =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /**
+     * Succeeds once {@code checks} pass, then removes the entities this test spawned. Batches reuse
+     * the same area, and a companion left standing there would pick up the next test's drops.
+     */
+    public static void succeedAndRemove(GameTestHelper helper, Runnable checks)
+    {
+        helper.succeedWhen(() ->
+        {
+            checks.run();
+            java.util.List<Entity> mine = SPAWNED.remove(helper);
+            if (mine != null)
+            {
+                mine.forEach(Entity::discard);
+            }
+        });
     }
 
     public static CompanionEntity companion(GameTestHelper helper, BlockPos relative)

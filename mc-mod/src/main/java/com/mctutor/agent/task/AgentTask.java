@@ -60,6 +60,11 @@ public final class AgentTask
     private int attempts;
     private int replans;
     private String outcome = "";
+    private int prerequisites;
+    private final java.util.Map<String, Integer> needCounts = new java.util.HashMap<>();
+    /** A need may be inserted this often per task (a second try covers a partly met need). */
+    public static final int MAX_TRIES_PER_NEED = 2;
+    private boolean openEnded;
 
     public AgentTask(String goal, int priority, List<TaskStep> steps, ReplanHandler replanner, int maxReplans)
     {
@@ -153,6 +158,49 @@ public final class AgentTask
             return Next.REPLAN;
         }
         return finish(State.FAILED, step.describe() + " failed: " + result);
+    }
+
+    /** Prerequisite steps one task may insert in total, so a dependency chain cannot grow without end. */
+    public static final int MAX_PREREQUISITES = 12;
+
+    /**
+     * Inserts steps that obtain what the current step lacks (a tool, materials, fuel), to run
+     * before it is tried again. Each need is identified by a key and inserted at most
+     * {@link #MAX_TRIES_PER_NEED} times, so a need that keeps failing ends the task. Returns RUN_STEP when
+     * the steps were inserted, or empty when they were refused.
+     */
+    public Optional<Next> insertPrerequisites(List<Prerequisite> needs)
+    {
+        requireNotFinished();
+        if (needs.isEmpty() || prerequisites + needs.size() > MAX_PREREQUISITES
+                || needs.stream().anyMatch(need -> needCounts.getOrDefault(need.key(), 0) >= MAX_TRIES_PER_NEED))
+        {
+            return Optional.empty();
+        }
+        List<TaskStep> inserted = new ArrayList<>();
+        for (Prerequisite need : needs)
+        {
+            needCounts.merge(need.key(), 1, Integer::sum);
+            inserted.add(need.step());
+        }
+        steps.addAll(cursor, inserted);
+        prerequisites += needs.size();
+        attempts = 0;
+        history.add("need " + String.join(", ", needs.stream().map(Prerequisite::key).toList()) + " -> "
+                + inserted.size() + " step(s) first");
+        return Optional.of(Next.RUN_STEP);
+    }
+
+    /** Marks a task that never ends by itself (following): an equal-priority request replaces it instead of queueing. */
+    public AgentTask openEnded()
+    {
+        this.openEnded = true;
+        return this;
+    }
+
+    public boolean isOpenEnded()
+    {
+        return openEnded;
     }
 
     /** Replaces the remaining steps with a new plan (from the replanner). */

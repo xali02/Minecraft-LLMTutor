@@ -41,6 +41,13 @@ public final class CraftItemSkill implements Skill
     private BlockPos table;
     private Skill sub;
     private boolean tablePlanned;
+    private java.util.Map<Item, Integer> missing = java.util.Map.of();
+
+    /** Raw materials the plan lacked, after a MISSING_MATERIALS failure. */
+    public java.util.Map<Item, Integer> missing()
+    {
+        return missing;
+    }
 
     public CraftItemSkill(Item item, int count)
     {
@@ -69,11 +76,13 @@ public final class CraftItemSkill implements Skill
             CraftingPlanner.Plan tablePlan = planner.plan(Items.CRAFTING_TABLE, 1, InventoryOps.summary(companion));
             if (!tablePlan.feasible())
             {
+                missing = totalShortfall(planner, InventoryOps.summary(companion), true);
                 return SkillResult.failure(FailureReason.MISSING_MATERIALS, "needs a crafting table; missing " + text(tablePlan));
             }
             CraftingPlanner.Plan rest = planner.plan(item, count, tablePlan.after());
             if (!rest.feasible())
             {
+                missing = totalShortfall(planner, InventoryOps.summary(companion), true);
                 return SkillResult.failure(FailureReason.MISSING_MATERIALS, "missing " + text(rest));
             }
             ops = new ArrayList<>(tablePlan.ops());
@@ -84,11 +93,47 @@ public final class CraftItemSkill implements Skill
         {
             if (!plan.feasible())
             {
+                missing = totalShortfall(planner, InventoryOps.summary(companion), false);
                 return SkillResult.failure(FailureReason.MISSING_MATERIALS, "missing " + text(plan));
             }
             ops = new ArrayList<>(plan.ops());
         }
         return SkillResult.running();
+    }
+
+    /**
+     * All raw materials still needed (for the table too, when one must be made). The planner only
+     * reports the first shortfall it meets, so this adds that shortfall to a pretend inventory and
+     * plans again until the plan works.
+     */
+    private java.util.Map<Item, Integer> totalShortfall(CraftingPlanner planner, java.util.Map<Item, Integer> inventory, boolean withTable)
+    {
+        java.util.Map<Item, Integer> pretend = new java.util.HashMap<>(inventory);
+        java.util.Map<Item, Integer> total = new java.util.LinkedHashMap<>();
+        for (int round = 0; round < 8; round++)
+        {
+            java.util.Map<Item, Integer> shortfall;
+            CraftingPlanner.Plan tablePlan = withTable ? planner.plan(Items.CRAFTING_TABLE, 1, pretend) : null;
+            if (tablePlan != null && !tablePlan.feasible())
+            {
+                shortfall = tablePlan.missing();
+            }
+            else
+            {
+                CraftingPlanner.Plan rest = planner.plan(item, count, tablePlan != null ? tablePlan.after() : pretend);
+                shortfall = rest.feasible() ? java.util.Map.of() : rest.missing();
+            }
+            if (shortfall.isEmpty())
+            {
+                break;
+            }
+            shortfall.forEach((raw, n) ->
+            {
+                total.merge(raw, n, Integer::sum);
+                pretend.merge(raw, n, Integer::sum);
+            });
+        }
+        return total;
     }
 
     @Override

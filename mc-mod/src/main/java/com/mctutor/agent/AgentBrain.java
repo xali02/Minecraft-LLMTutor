@@ -20,12 +20,14 @@ public final class AgentBrain
     private final SkillRunner runner = new SkillRunner();
     private final TaskManager tasks;
     private final ThreatMonitor threats;
+    private final SelfCare care = new SelfCare();
 
     public AgentBrain(CompanionEntity companion)
     {
         this.context = new AgentContext(companion, new WorldObserver(companion));
         this.tasks = new TaskManager(context, runner);
         this.threats = new ThreatMonitor(context, tasks);
+        this.tasks.setPrerequisiteResolver(com.mctutor.agent.task.Prerequisites.INSTANCE);
         this.tasks.setFinishedListener(task -> com.mctutor.agent.memory.MemoryStore.recordTask(companion, task));
     }
 
@@ -54,6 +56,7 @@ public final class AgentBrain
         context.observer().tick();
         threats.tick();
         tasks.tick();
+        care.tick(context, threats.inCombat());
         runner.tick(context);
     }
 

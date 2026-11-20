@@ -62,6 +62,9 @@ minecraft {
         configureEach {
             workingDirectory project.file('run')
 
+            // Caps the game's heap so the dev runtime with the dev-mods/ pack stays at a medium footprint.
+            jvmArg '-Xmx3G'
+
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
             // "SCAN": For mods scan.

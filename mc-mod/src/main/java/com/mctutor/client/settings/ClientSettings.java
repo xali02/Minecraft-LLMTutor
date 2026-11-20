@@ -14,17 +14,23 @@ import java.util.regex.Pattern;
  * appearance requested for the companion, and voice input options. LLM settings live in
  * {@code EngineConfig}. Plain data with a file round-trip, so it is unit-tested.
  *
- * @param skin      one of {@link #PRESET_SKINS}, {@code file:<name>} for {@code config/mctutor/skins/<name>.png},
- *                  or {@code player:<Name>} for that player's skin
- * @param voiceRoute {@code chat} sends transcripts as conversation, {@code command} as a direct instruction
+ * @param skin        one of {@link #PRESET_SKINS}, {@code file:<name>} for {@code config/mctutor/skins/<name>.png},
+ *                    or {@code player:<Name>} for that player's skin
+ * @param voiceRoute  {@code chat} sends transcripts as conversation, {@code command} as a direct instruction
+ * @param sttEngine   {@code local} runs whisper.cpp on this computer, {@code api} calls the transcription endpoint
+ * @param whisperExe  whisper.cpp command-line program; relative paths are under the game's config folder
+ * @param whisperModel whisper.cpp model file (ggml); relative paths are under the game's config folder
  */
 public record ClientSettings(String companionName, String skin, boolean slim, boolean voiceEnabled, String sttBaseUrl,
-                             String sttApiKey, String sttModel, String sttLanguage, String voiceRoute, int maxRecordSeconds)
+                             String sttApiKey, String sttModel, String sttLanguage, String voiceRoute, int maxRecordSeconds,
+                             String sttEngine, String whisperExe, String whisperModel)
 {
     public static final List<String> PRESET_SKINS = List.of("steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri");
     public static final Pattern SKIN = Pattern.compile("(steve|alex|ari|efe|kai|makena|noor|sunny|zuri)"
             + "|file:[a-z0-9_.-]{1,40}|player:[A-Za-z0-9_]{3,16}");
     public static final String FILE_NAME = "mctutor-client.properties";
+    public static final String DEFAULT_WHISPER_EXE = "mctutor/whisper/" + (isWindows() ? "whisper-cli.exe" : "whisper-cli");
+    public static final String DEFAULT_WHISPER_MODEL = "mctutor/whisper/ggml-base.bin";
 
     public ClientSettings
     {
@@ -36,6 +42,22 @@ public record ClientSettings(String companionName, String skin, boolean slim, bo
         sttLanguage = sttLanguage == null ? "" : sttLanguage.trim();
         voiceRoute = "command".equals(voiceRoute) ? "command" : "chat";
         maxRecordSeconds = Math.max(2, Math.min(30, maxRecordSeconds));
+        sttEngine = "api".equals(sttEngine) ? "api" : "local";
+        whisperExe = whisperExe == null || whisperExe.isBlank() ? DEFAULT_WHISPER_EXE : whisperExe.trim();
+        whisperModel = whisperModel == null || whisperModel.isBlank() ? DEFAULT_WHISPER_MODEL : whisperModel.trim();
+    }
+
+    /** Settings with the default local speech-to-text engine. */
+    public ClientSettings(String companionName, String skin, boolean slim, boolean voiceEnabled, String sttBaseUrl,
+                          String sttApiKey, String sttModel, String sttLanguage, String voiceRoute, int maxRecordSeconds)
+    {
+        this(companionName, skin, slim, voiceEnabled, sttBaseUrl, sttApiKey, sttModel, sttLanguage, voiceRoute, maxRecordSeconds,
+                "local", "", "");
+    }
+
+    public boolean localStt()
+    {
+        return sttEngine.equals("local");
     }
 
     public static ClientSettings defaults()
@@ -70,7 +92,8 @@ public record ClientSettings(String companionName, String skin, boolean slim, bo
         return new ClientSettings(p.getProperty("companion.name", ""), p.getProperty("companion.skin", "steve"),
                 Boolean.parseBoolean(p.getProperty("companion.slim", "false")), Boolean.parseBoolean(p.getProperty("voice.enabled", "false")),
                 p.getProperty("voice.stt_base_url", ""), p.getProperty("voice.stt_api_key", ""), p.getProperty("voice.stt_model", ""),
-                p.getProperty("voice.language", ""), p.getProperty("voice.route", "chat"), seconds);
+                p.getProperty("voice.language", ""), p.getProperty("voice.route", "chat"), seconds,
+                p.getProperty("voice.engine", "local"), p.getProperty("voice.whisper_exe", ""), p.getProperty("voice.whisper_model", ""));
     }
 
     public void save(Path path) throws IOException
@@ -86,6 +109,9 @@ public record ClientSettings(String companionName, String skin, boolean slim, bo
         p.setProperty("voice.language", sttLanguage);
         p.setProperty("voice.route", voiceRoute);
         p.setProperty("voice.max_seconds", Integer.toString(maxRecordSeconds));
+        p.setProperty("voice.engine", sttEngine);
+        p.setProperty("voice.whisper_exe", whisperExe);
+        p.setProperty("voice.whisper_model", whisperModel);
         if (path.getParent() != null)
         {
             Files.createDirectories(path.getParent());
@@ -94,5 +120,10 @@ public record ClientSettings(String companionName, String skin, boolean slim, bo
         {
             p.store(out, "MCTutor client settings (edit in game: settings key or /mctutor config)");
         }
+    }
+
+    private static boolean isWindows()
+    {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
     }
 }

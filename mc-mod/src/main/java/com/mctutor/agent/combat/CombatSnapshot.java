@@ -56,7 +56,7 @@ public final class CombatSnapshot
     {
         CompanionEntity companion = context.companion();
         return new CombatEvaluator.Self(companion.getHealth(), companion.getMaxHealth(), companion.getArmorValue(),
-                weaponDamage(companion.getItemBySlot(EquipmentSlot.MAINHAND)), escapeRoutes(context));
+                weaponDamage(companion.getItemBySlot(EquipmentSlot.MAINHAND)), escapeRoutes(context), stance(companion));
     }
 
     /** Attack damage bonus of a main-hand item (0 for non-weapons). */
@@ -83,6 +83,21 @@ public final class CombatSnapshot
 
     public static CombatEvaluator.Decision evaluate(AgentContext context)
     {
-        return CombatEvaluator.decide(self(context), threats(context));
+        return evaluate(context, java.util.Set.of());
+    }
+
+    /** As {@link #evaluate(AgentContext)}, leaving out entities the fight has given up on. */
+    public static CombatEvaluator.Decision evaluate(AgentContext context, java.util.Set<Integer> ignored)
+    {
+        List<CombatEvaluator.Threat> threats = new ArrayList<>(threats(context));
+        threats.removeIf(t -> ignored.contains(t.entityId()));
+        return CombatEvaluator.decide(self(context), threats);
+    }
+
+    /** The stance kept in the companion's memory (defensive unless the player changed it). */
+    public static CombatEvaluator.Stance stance(CompanionEntity companion)
+    {
+        return CombatEvaluator.Stance.parse(com.mctutor.agent.memory.MemoryStore.of(companion).stance())
+                .orElse(CombatEvaluator.Stance.DEFENSIVE);
     }
 }

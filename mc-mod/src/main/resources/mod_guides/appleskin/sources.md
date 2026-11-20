@@ -1,0 +1,2 @@
+- https://www.curseforge.com/minecraft/mc-mods/appleskin
+- https://www.mcmod.cn/class/744.html

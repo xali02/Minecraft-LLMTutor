@@ -118,10 +118,20 @@ public final class VoiceInput
             return;
         }
         ClientSettings settings = ClientSettings.load(CompanionSettingsScreen.clientSettingsPath());
-        hint("Transcribing...");
-        new TranscriptionClient(settings.sttBaseUrl(), settings.sttApiKey(), settings.sttModel(), settings.sttLanguage())
-                .transcribe(WavEncoder.encode(pcm, (int) FORMAT.getSampleRate(), 1))
-                .whenComplete((text, error) -> Minecraft.getInstance().execute(() -> deliver(settings, text, error)));
+        hint(settings.localStt() ? "Transcribing locally..." : "Transcribing...");
+        byte[] wav = WavEncoder.encode(pcm, (int) FORMAT.getSampleRate(), 1);
+        java.util.concurrent.CompletableFuture<String> text = settings.localStt()
+                ? localWhisper(settings).transcribe(wav)
+                : new TranscriptionClient(settings.sttBaseUrl(), settings.sttApiKey(), settings.sttModel(), settings.sttLanguage())
+                        .transcribe(wav);
+        text.whenComplete((transcript, error) -> Minecraft.getInstance().execute(() -> deliver(settings, transcript, error)));
+    }
+
+    /** whisper.cpp with the configured program and model; relative paths are under the config folder. */
+    public static LocalWhisper localWhisper(ClientSettings settings)
+    {
+        java.nio.file.Path config = net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get();
+        return new LocalWhisper(config.resolve(settings.whisperExe()), config.resolve(settings.whisperModel()), settings.sttLanguage());
     }
 
     private static void deliver(ClientSettings settings, String text, Throwable error)
@@ -130,7 +140,8 @@ public final class VoiceInput
         if (error != null)
         {
             LOGGER.warn("Transcription failed: {}", error.toString());
-            hint("Speech-to-text failed: " + (error.getCause() != null ? error.getCause().getMessage() : error.getMessage()));
+            Throwable root = error.getCause() != null ? error.getCause() : error;
+            hint("Speech-to-text failed: " + root.getMessage());
             return;
         }
         String clean = text == null ? "" : text.replaceAll("[\\r\\n]+", " ").trim();

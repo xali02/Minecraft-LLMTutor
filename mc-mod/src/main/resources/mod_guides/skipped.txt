@@ -1,0 +1,10 @@
+# Mods checked for a guide and left without one: <modid> <reason>
+mantle             library for Tinkers' Construct; no player-facing content
+balm               library for Waystones; no player-facing content
+sophisticatedcore  library for Sophisticated Backpacks; its upgrades are covered in sophisticatedbackpacks
+mezz_config        configuration library for JEI; no player-facing content
+mezz_config_gui    configuration screen library for JEI; no player-facing content
+flywheel           rendering library bundled with Create; no player-facing content
+ponder             Create's animated tutorial library; its use (hold W over an item) is covered in create
+kuma_api           key-binding library bundled with Balm; no player-facing content
+mixinextras        mixin library bundled with Create and Farmer's Delight; no player-facing content

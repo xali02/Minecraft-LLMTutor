@@ -48,6 +48,11 @@ public final class TaskManager
         return List.copyOf(suspended);
     }
 
+    public List<AgentTask> queued()
+    {
+        return List.copyOf(queued);
+    }
+
     private java.util.function.Consumer<AgentTask> finishedListener = t -> { };
 
     /** Called once for every task that finishes, after its own callbacks. */
@@ -56,13 +61,35 @@ public final class TaskManager
         this.finishedListener = java.util.Objects.requireNonNull(listener);
     }
 
+    private Prerequisite.Resolver prerequisites = Prerequisite.Resolver.NONE;
+
+    /** How missing tools and materials are turned into extra steps (the game installs {@code Prerequisites}). */
+    public void setPrerequisiteResolver(Prerequisite.Resolver resolver)
+    {
+        this.prerequisites = java.util.Objects.requireNonNull(resolver);
+    }
+
+    /**
+     * Submits a task. At equal priority it waits in the queue behind the active task, unless the
+     * active task is open-ended (following), which it replaces.
+     */
     public void submit(AgentTask task)
+    {
+        submit(task, false);
+    }
+
+    /** As {@link #submit(AgentTask)}; {@code replace} makes an equal-priority task cancel the active one. */
+    public void submit(AgentTask task, boolean replace)
     {
         task.onFinished(done -> finishedListener.accept(done));
         LOGGER.info("Companion {} task submitted: {}", context.companion().getId(), task.describe());
         if (active == null)
         {
             activate(task);
+        }
+        else if (task.priority() == active.priority() && !replace && !active.isOpenEnded())
+        {
+            queued.add(task);
         }
         else if (task.priority() > active.priority())
         {
@@ -153,6 +180,20 @@ public final class TaskManager
         if (task.state() != AgentTask.State.RUNNING || task.currentStep().orElse(null) != step)
         {
             return;
+        }
+        if (!result.succeeded() && result.reason() != com.mctutor.agent.skill.FailureReason.INTERRUPTED && step.retryable())
+        {
+            List<Prerequisite> needs = prerequisites.resolve(context, skill, result);
+            Optional<AgentTask.Next> expanded = needs.isEmpty() ? Optional.empty() : task.insertPrerequisites(needs);
+            if (expanded.isPresent())
+            {
+                LOGGER.info("Companion {} task #{} needs {} first", context.companion().getId(), task.id(),
+                        needs.stream().map(Prerequisite::key).toList());
+                context.companion().say("First I need " + String.join(", ", needs.stream().map(n -> n.step().describe()).toList())
+                        + " (" + result.message() + ")");
+                handle(task, expanded.get(), "");
+                return;
+            }
         }
         AgentTask.Next next = result.succeeded() ? task.stepSucceeded(result.message()) : task.stepFailed(result);
         handle(task, next, result.succeeded() ? "" : step.describe() + " failed: " + result);

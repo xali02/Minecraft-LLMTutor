@@ -45,6 +45,28 @@ public final class CombatSkill implements Skill
     private boolean backingOff;
     private CombatEvaluator.Action lastLogged;
     private final java.util.Set<Integer> struck = new java.util.HashSet<>();
+    /** Enemies it stopped chasing because they led it too far from where the fight started. */
+    private final java.util.Set<Integer> abandoned = new java.util.HashSet<>();
+    /** Outside the aggressive stance, a target further than this from the fight's start is let go. */
+    public static final double LEASH = 12.0;
+    private Vec3 start;
+
+    public CombatSkill()
+    {
+        this(java.util.Set.of());
+    }
+
+    /** @param ignored enemies to leave alone from the start (recently let go) */
+    public CombatSkill(java.util.Set<Integer> ignored)
+    {
+        abandoned.addAll(ignored);
+    }
+
+    /** Enemies this fight let go (ran too far) or was told to ignore. */
+    public java.util.Set<Integer> abandoned()
+    {
+        return java.util.Set.copyOf(abandoned);
+    }
 
     @Override public String name() { return "combat"; }
     @Override public String describe() { return "combat" + (decision == null ? "" : " (" + decision.action() + ")"); }
@@ -120,7 +142,11 @@ public final class CombatSkill implements Skill
     {
         context.observer().invalidateEntities();
         context.observer().tick();
-        decision = CombatSnapshot.evaluate(context);
+        if (start == null)
+        {
+            start = context.companion().position();
+        }
+        decision = CombatSnapshot.evaluate(context, abandoned);
         target = decision.target().flatMap(t -> Optional.ofNullable(context.level().getEntity(t.entityId())))
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast).orElse(null);
         if (decision.action() != lastLogged)
@@ -137,6 +163,18 @@ public final class CombatSkill implements Skill
             return;
         }
         CompanionEntity companion = context.companion();
+        if (start != null && target.position().distanceTo(start) > LEASH
+                && CombatSnapshot.stance(companion) != CombatEvaluator.Stance.AGGRESSIVE)
+        {
+            // Do not get dragged across the map: let it go and get back to work.
+            LOGGER.info("Companion {} stops chasing {}: {} blocks from where the fight began", companion.getId(),
+                    target.getType().toShortString(), Math.round(target.position().distanceTo(start)));
+            abandoned.add(target.getId());
+            target = null;
+            companion.getNavigation().stop();
+            reevaluate(context);
+            return;
+        }
         switchToBestWeapon(companion);
         double reach = 2.0 + target.getBbWidth() / 2.0;
         double distance = companion.distanceTo(target);

@@ -37,10 +37,13 @@ public final class PlannerCommands
     private static int plan(CommandContext<CommandSourceStack> context) throws CommandSyntaxException
     {
         CompanionEntity companion = CompanionCommands.requireCompanion(context);
-        String goal = StringArgumentType.getString(context, "instruction");
+        String instruction = StringArgumentType.getString(context, "instruction").trim();
+        // "do now <goal>" drops the current task; plain "do <goal>" waits behind it.
+        boolean now = instruction.toLowerCase(java.util.Locale.ROOT).startsWith("now ");
+        String goal = now ? instruction.substring(4).trim() : instruction;
         LlmPlanner planner = LlmPlanner.fromConfig(thought -> companion.getServer().execute(() -> companion.say(thought)));
         AgentTask task = new AgentTask(goal, AgentTask.PRIORITY_NORMAL, List.of(), planner, MAX_REPLANS);
-        CompanionCommands.submitAndReport(context.getSource(), companion, task);
+        CompanionCommands.submitAndReport(context.getSource(), companion, task, now);
         context.getSource().sendSuccess(() -> Component.literal("Planning: " + goal), false);
         return 1;
     }

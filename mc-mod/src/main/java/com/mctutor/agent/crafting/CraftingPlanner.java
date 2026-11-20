@@ -102,6 +102,10 @@ public final class CraftingPlanner
         Map<Item, Integer> firstMissing = null;
         for (CraftingRecipe recipe : recipesFor(item))
         {
+            if (reversible(recipe, item, sim))
+            {
+                continue;
+            }
             int per = recipe.getResultItem(access).getCount();
             int times = (int) Math.ceil((target - have) / (double) per);
             Map<Item, Integer> trial = new HashMap<>(sim);
@@ -117,19 +121,60 @@ public final class CraftingPlanner
                 ops.addAll(trialOps);
                 return true;
             }
-            if (firstMissing == null)
+            // Report the smallest shortfall: 1 log for sticks beats 4 bamboo.
+            if (!trialMissing.isEmpty() && (firstMissing == null || firstMissing.isEmpty() || total(trialMissing) < total(firstMissing))
+                    || firstMissing == null)
             {
                 firstMissing = trialMissing;
             }
         }
         if (firstMissing != null && !firstMissing.isEmpty())
         {
-            // Report the raw materials the simplest recipe lacks, not the intermediate item.
+            // Report the raw materials the cheapest recipe lacks, not the intermediate item.
             firstMissing.forEach((raw, n) -> missing.merge(raw, n, Integer::sum));
         }
         else
         {
             missing.merge(item, target - have, Integer::sum);
+        }
+        return false;
+    }
+
+    /**
+     * True for a recipe that only repacks: an ingredient is itself crafted from {@code item}
+     * (ingots from a storage block or from nuggets). Following it loops, so it is skipped unless
+     * that ingredient is already held; the item then counts as a raw material.
+     */
+    private static int total(Map<Item, Integer> items)
+    {
+        return items.values().stream().mapToInt(Integer::intValue).sum();
+    }
+
+    private boolean reversible(CraftingRecipe recipe, Item item, Map<Item, Integer> sim)
+    {
+        for (Ingredient ingredient : recipe.getIngredients())
+        {
+            if (ingredient.isEmpty())
+            {
+                continue;
+            }
+            for (ItemStack option : ingredient.getItems())
+            {
+                if (sim.getOrDefault(option.getItem(), 0) > 0)
+                {
+                    return false;
+                }
+            }
+            for (ItemStack option : ingredient.getItems())
+            {
+                for (CraftingRecipe back : recipesFor(option.getItem()))
+                {
+                    if (back.getIngredients().stream().anyMatch(i -> !i.isEmpty() && i.test(new ItemStack(item))))
+                    {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
     }

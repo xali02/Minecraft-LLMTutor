@@ -61,6 +61,12 @@ public final class MineBlockSkill implements Skill
         return pos;
     }
 
+    /** The block as it was when mining started (null before {@link #start}). */
+    public BlockState targetState()
+    {
+        return target;
+    }
+
     @Override public String name() { return "mine_block"; }
 
     @Override
@@ -170,7 +176,10 @@ public final class MineBlockSkill implements Skill
         List<ItemStack> drops = Block.getDrops(target, context.level(), pos, blockEntity, companion, tool);
         drops.forEach(drop -> expected.merge(drop.getItem(), drop.getCount(), Integer::sum));
         expected.keySet().forEach(item -> before.put(item, companion.countItem(item)));
-        Block.dropResources(target, context.level(), pos, blockEntity, companion, tool);
+        // Drop exactly the stacks counted above: rolling the loot table a second time (dropResources)
+        // could drop different counts of random drops such as seeds, and the check below would fail.
+        drops.forEach(drop -> Block.popResource(context.level(), pos, drop));
+        target.spawnAfterBreak(context.level(), pos, tool, true);
         context.level().destroyBlock(pos, false, companion);
         context.level().destroyBlockProgress(companion.getId(), pos, -1);
         if (tool.isDamageableItem())
@@ -197,7 +206,10 @@ public final class MineBlockSkill implements Skill
         {
             return SkillResult.failure(collectedAny(companion) || companion.freeSlots() > 0
                     ? FailureReason.VERIFICATION_FAILED : FailureReason.INVENTORY_FULL,
-                    "mined " + blockId(target) + " but drops were not all collected (" + collectedText(companion) + ")");
+                    "mined " + blockId(target) + " but drops were not all collected (" + collectedText(companion) + "; companion at "
+                            + companion.blockPosition().toShortString() + (companion.onGround() ? "" : " airborne") + ", items at "
+                            + context.level().getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(4)).stream()
+                                    .map(i -> i.blockPosition().toShortString() + (i.hasPickUpDelay() ? " (delay)" : "")).toList() + ")");
         }
         List<ItemEntity> items = context.level().getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(3),
                 item -> expected.containsKey(item.getItem().getItem()));

@@ -23,6 +23,8 @@ import java.util.concurrent.CompletableFuture;
 public final class AiEngineClient
 {
     private static final Logger LOGGER = LogUtils.getLogger();
+    /** Guide passages sent with every question before the model asks for more. */
+    private static final int GUIDE_EVIDENCE = 3;
 
     private AiEngineClient()
     {
@@ -50,12 +52,23 @@ public final class AiEngineClient
         EngineConfig config = EngineConfig.load();
         KnowledgeAccess.Snapshot knowledge = currentKnowledge();
 
+        // Mod guides: the best passages go in as evidence, and the model can search for more.
+        java.util.List<com.mctutor.client.engine.tool.LlmTool> extra = new java.util.ArrayList<>();
+        java.util.List<com.mctutor.client.engine.PromptEvidence> evidence = new java.util.ArrayList<>();
+        if (com.mctutor.agent.knowledge.guide.ModGuides.library().size() > 0)
+        {
+            extra.add(new com.mctutor.client.engine.tool.ModGuideTool(q -> com.mctutor.agent.knowledge.guide.ModGuides.search(q, 4)));
+            for (var section : com.mctutor.agent.knowledge.guide.ModGuides.search(question, GUIDE_EVIDENCE))
+            {
+                evidence.add(new com.mctutor.client.engine.PromptEvidence("guide:" + section.modId(), section.render(700)));
+            }
+        }
         AnswerService answerService = new AnswerService(
                 new DeepSeekClient(config),
-                KnowledgeTools.forIndex(knowledge.index()),
+                KnowledgeTools.forIndex(knowledge.index(), extra),
                 stateOf(knowledge),
                 progress);
-        return answerService.answer(question, context);
+        return answerService.answer(question, context, evidence);
     }
 
     /** Convenience overload for callers that do not surface lookup progress. */

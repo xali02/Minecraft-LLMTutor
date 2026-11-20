@@ -57,6 +57,9 @@ public final class CompanionSettingsScreen extends Screen
     private EditBox sttModel;
     private EditBox sttLanguage;
     private EditBox maxSeconds;
+    private EditBox whisperExe;
+    private EditBox whisperModel;
+    private String engineChoice;
 
     private record Label(String text, int x, int y)
     {
@@ -71,6 +74,7 @@ public final class CompanionSettingsScreen extends Screen
         this.slim = settings.slim();
         this.voiceEnabled = settings.voiceEnabled();
         this.route = settings.voiceRoute();
+        this.engineChoice = settings.sttEngine();
     }
 
     public static Path clientSettingsPath()
@@ -124,13 +128,33 @@ public final class CompanionSettingsScreen extends Screen
                 addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(v.equals("chat") ? "chat" : "instruction"))
                         .withValues("chat", "command").withInitialValue(route)
                         .create(x + FIELD_WIDTH / 2 + 2, y, FIELD_WIDTH / 2 - 2, 20, Component.literal("Send as"), (b, v) -> route = v));
-                sttUrl = field("STT URL", x, y += 26, keep(sttUrl, settings.sttBaseUrl()), false);
-                sttKey = field("STT key", x, y += 26, keep(sttKey, settings.sttApiKey()), true);
-                sttModel = field("STT model", x, y += 26, keep(sttModel, settings.sttModel()), false);
+                addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(v.equals("local") ? "local (whisper.cpp)" : "API"))
+                        .withValues("local", "api").withInitialValue(engineChoice)
+                        .create(x, y += 26, FIELD_WIDTH, 20, Component.literal("Speech-to-text"), (b, v) ->
+                        {
+                            capture();
+                            engineChoice = v;
+                            init();
+                        }));
+                if (engineChoice.equals("local"))
+                {
+                    whisperExe = field("whisper.cpp", x, y += 26, keep(whisperExe, settings.whisperExe()), false);
+                    whisperModel = field("Model file", x, y += 26, keep(whisperModel, settings.whisperModel()), false);
+                }
+                else
+                {
+                    sttUrl = field("STT URL", x, y += 26, keep(sttUrl, settings.sttBaseUrl()), false);
+                    sttKey = field("STT key", x, y += 26, keep(sttKey, settings.sttApiKey()), true);
+                    sttModel = field("STT model", x, y += 26, keep(sttModel, settings.sttModel()), false);
+                }
                 sttLanguage = field("Language", x, y += 26, keep(sttLanguage, settings.sttLanguage()), false);
                 maxSeconds = field("Max seconds", x, y += 26, keep(maxSeconds, Integer.toString(settings.maxRecordSeconds())), false);
-                labels.add(new Label("Hold the push-to-talk key (Controls > MCTutor) to speak to your companion. "
-                        + (VoiceInput.microphoneAvailable() ? "Microphone found." : "No microphone found."), center - 170, y + 28));
+                String ready = !engineChoice.equals("local") ? ""
+                        : VoiceInput.localWhisper(buildSettings()).problems().isEmpty() ? " whisper.cpp ready."
+                        : " whisper.cpp or model missing: run scripts/setup-whisper.ps1.";
+                labels.add(new Label("Hold the push-to-talk key (Controls > MCTutor) to speak. "
+                        + (VoiceInput.microphoneAvailable() ? "Microphone found." : "No microphone found.") + ready, center - 170, y + 28));
+                labels.add(new Label("Paths are relative to the config folder. Language empty = auto-detect.", center - 170, y + 40));
             }
         }
         addRenderableWidget(Button.builder(Component.literal("Save"), b -> save()).bounds(center - 104, height - 36, 100, 20).build());
@@ -170,11 +194,12 @@ public final class CompanionSettingsScreen extends Screen
         {
             engine = buildEngine();
         }
-        else if (page == Page.COMPANION && name != null || page == Page.VOICE && sttUrl != null)
+        else if (page == Page.COMPANION && name != null || page == Page.VOICE && sttLanguage != null)
         {
             settings = buildSettings();
         }
         apiKey = baseUrl = model = timeout = name = skin = sttUrl = sttKey = sttModel = sttLanguage = maxSeconds = null;
+        whisperExe = whisperModel = null;
     }
 
     private EngineConfig buildEngine()
@@ -211,7 +236,9 @@ public final class CompanionSettingsScreen extends Screen
         return new ClientSettings(n, s, slim, voiceEnabled,
                 sttUrl != null ? sttUrl.getValue() : settings.sttBaseUrl(), sttKey != null ? sttKey.getValue() : settings.sttApiKey(),
                 sttModel != null ? sttModel.getValue() : settings.sttModel(), sttLanguage != null ? sttLanguage.getValue() : settings.sttLanguage(),
-                route, max);
+                route, max, engineChoice,
+                whisperExe != null ? whisperExe.getValue() : settings.whisperExe(),
+                whisperModel != null ? whisperModel.getValue() : settings.whisperModel());
     }
 
     private void save()

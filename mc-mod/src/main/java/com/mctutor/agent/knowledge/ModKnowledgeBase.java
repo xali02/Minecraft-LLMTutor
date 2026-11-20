@@ -72,6 +72,12 @@ public final class ModKnowledgeBase
         return index(level).search(query, limit);
     }
 
+    /** The documents about one id (an item and its block can both have one). */
+    public static List<Doc> byId(ServerLevel level, String id)
+    {
+        return index(level).documents().stream().filter(d -> d.id().equals(id)).toList();
+    }
+
     public static int size(ServerLevel level)
     {
         return index(level).size();

@@ -30,6 +30,7 @@ public final class TaskSteps
         return new TaskStep()
         {
             private int minedSoFar;
+            private final java.util.List<net.minecraft.core.BlockPos> dropSites = new java.util.ArrayList<>();
 
             @Override
             public String describe()
@@ -40,7 +41,7 @@ public final class TaskSteps
             @Override
             public Skill createSkill(AgentContext context)
             {
-                return new GatherBlocksSkill(matcher, count - minedSoFar, radius, exploreDistance);
+                return new GatherBlocksSkill(matcher, count - minedSoFar, radius, exploreDistance, dropSites);
             }
 
             @Override
@@ -49,13 +50,15 @@ public final class TaskSteps
                 if (skill instanceof GatherBlocksSkill gather)
                 {
                     minedSoFar += gather.mined();
+                    dropSites.clear();
+                    dropSites.addAll(gather.uncollected());
                 }
             }
 
             @Override
             public boolean isSatisfied(AgentContext context)
             {
-                return minedSoFar >= count;
+                return minedSoFar >= count && dropSites.isEmpty();
             }
 
             @Override

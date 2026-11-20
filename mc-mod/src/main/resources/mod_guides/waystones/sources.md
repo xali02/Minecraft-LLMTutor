@@ -1,0 +1,10 @@
+- https://www.curseforge.com/minecraft/mc-mods/waystones
+- https://www.mcmod.cn/class/1339.html
+- https://mods.twelveiterations.com/mc/waystones
+- https://mods.twelveiterations.com/mc/waystones/waystone
+- https://mods.twelveiterations.com/mc/waystones/warp-stone
+- https://mods.twelveiterations.com/mc/waystones/return-scroll
+- https://mods.twelveiterations.com/mc/waystones/unbound-scroll
+- https://mods.twelveiterations.com/mc/waystones/sharestone
+- https://mods.twelveiterations.com/mc/waystones/portstone
+- https://mods.twelveiterations.com/mc/waystones/warp-plate

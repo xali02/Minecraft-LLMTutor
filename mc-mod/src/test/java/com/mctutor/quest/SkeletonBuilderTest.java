@@ -191,6 +191,75 @@ class SkeletonBuilderTest
     }
 
     @Test
+    void tutorialDecidesTheItemQuestsTheirStagesAndOrder()
+    {
+        PackInputs base = TestPacks.pack(false);
+        List<PackInputs.ItemInfo> items = new java.util.ArrayList<>(base.items());
+        items.add(TestPacks.item("gears:manual", false)); // no recipe links it to anything
+        PackInputs pack = new PackInputs(base.mods(), items, base.recipes(), base.tags(), base.advancements(),
+                base.dimensions(), base.bosses(), base.skipped());
+        com.mctutor.knowledge.guide.Tutorial tutorial = com.mctutor.knowledge.guide.Tutorial.parse("gears", """
+                ## Basics
+                Alloy first, then shafts.
+                - `gears:alloy`: Everything starts with alloy.
+                - `gears:shaft`: A shaft carries rotation.
+                - `gears:cog`
+                ## Machines
+                The press turns ingots into plates.
+                - `gears:press`: Build the press from a casing, shaft and cog.
+                - `gears:plate`: Press iron into plates.
+                - `gears:manual`: Read the manual once you can press.
+                - `gears:not_an_item`: unknown ids are skipped.
+                """);
+        SkeletonBuilder builder = new SkeletonBuilder(pack, GuideHowTo.Search.NONE, m -> m.equals("gears") ? tutorial : null);
+        Chapter gears = builder.chapter("gears");
+        Set<String> steps = Set.of("gears:alloy", "gears:shaft", "gears:cog", "gears:press", "gears:plate", "gears:manual",
+                "gears:casing");
+        for (Quest q : gears.quests())
+        {
+            if (q.kind().targetsItem())
+            {
+                // The casing is not a step, but the press it is part of is shown by an advancement: no extra items.
+                assertTrue(steps.contains(q.target().id()), "not a tutorial step: " + q.id());
+            }
+        }
+        assertTrue(gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:red_seat")).isEmpty(), "seats are not steps");
+        assertTrue(gears.quest(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")).isPresent());
+        assertEquals(List.of("Basics", "Machines"), gears.sections().stream().map(Chapter.Section::name).toList());
+        assertEquals("Alloy first, then shafts.", gears.sections().get(0).intro());
+        Quest shaft = gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:shaft")).orElseThrow();
+        assertEquals("A shaft carries rotation.", shaft.description().lines().findFirst().orElse(""));
+        Quest press = gears.quest(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")).orElseThrow();
+        assertTrue(press.description().contains("Build the press from a casing, shaft and cog."), press.description());
+        Quest manual = gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:manual")).orElseThrow();
+        assertEquals(List.of(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:plate")), manual.prerequisites(),
+                "a step with no recipe link follows the step before it");
+        SectionsTest.assertFlowsForward(gears.sections(), gears.quests());
+    }
+
+    @Test
+    void itemWithAMachineMadePartNeedsTheMachineToo()
+    {
+        PackInputs base = TestPacks.pack(false);
+        List<PackInputs.ItemInfo> items = new java.util.ArrayList<>(base.items());
+        items.add(TestPacks.item("gears:valve", false));
+        List<com.mctutor.client.knowledge.RecipeRecord> recipes = new java.util.ArrayList<>(base.recipes());
+        // The valve is crafted by hand, but from a plate that only the press makes.
+        recipes.add(TestPacks.recipe("gears:valve", "gears:valve", "gears:plate", "gears:alloy"));
+        PackInputs pack = new PackInputs(base.mods(), items, recipes, base.tags(), base.advancements(), base.dimensions(),
+                base.bosses(), base.skipped());
+        SkeletonBuilder builder = new SkeletonBuilder(pack);
+        assertEquals(Set.of("gears:press"), builder.chainStations("gears:valve"));
+        List<MilestoneRanker.Candidate> picked = builder.candidates("gears").stream()
+                .filter(c -> c.target().equals("gears:valve") || c.target().equals("gears:first_press")).toList();
+        Quest valve = builder.link("gears", picked).stream()
+                .filter(q -> q.target().id().equals("gears:valve")).findFirst().orElseThrow();
+        assertTrue(valve.prerequisites().contains(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")),
+                valve.toString());
+        assertTrue(valve.description().contains("Plate (made in a Press)"), valve.description());
+    }
+
+    @Test
     void itemNeedsTheAdvancementThatShowsOneOfItsIngredients()
     {
         PackInputs base = TestPacks.pack(false);

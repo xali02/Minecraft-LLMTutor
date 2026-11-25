@@ -180,7 +180,7 @@ public final class QuestClient
             {
                 setGraph(previous);
             }
-            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides()), fingerprint, now()));
+            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()), fingerprint, now()));
         }
         catch (IOException | RuntimeException error)
         {
@@ -202,7 +202,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the tutorial...", inputs ->
             {
-                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
+                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials());
                 QuestGraph built = builder.build(fingerprint, now(), current);
                 Set<String> all = new java.util.TreeSet<>();
                 built.chapters().forEach(c -> all.add(c.modId()));
@@ -213,7 +213,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the " + modId + " chapter...", inputs ->
             {
-                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides()), modId, now());
+                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()), modId, now());
                 return new QuestUpdater.Update(rebuilt, rebuilt.chapter(modId).isPresent() ? Set.of(modId) : Set.of(),
                         rebuilt.chapter(modId).isPresent() ? Set.of() : Set.of(modId), false);
             });

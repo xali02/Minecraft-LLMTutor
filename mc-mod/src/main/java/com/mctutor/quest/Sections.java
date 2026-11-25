@@ -101,6 +101,44 @@ public final class Sections
      */
     public static List<Chapter.Section> flowForward(List<Chapter.Section> sections, List<Quest> quests)
     {
+        return flowForward(sections, quests, false);
+    }
+
+    /**
+     * Sections of a tutorial chapter: one per stage, in the tutorial's order, holding the quests
+     * of its steps ({@code stageOf}: quest id to stage index) and the stage's prose as intro.
+     * Every other quest joins the section of its first prerequisite that has one (quests are
+     * visited shallowest first), else the first stage. Then {@link #flowForward} keeps stages in
+     * order where their prerequisites allow and cuts those above {@link #SECTION_MAX}.
+     */
+    public static List<Chapter.Section> stages(com.mctutor.knowledge.guide.Tutorial tutorial, List<Quest> quests,
+                                               Map<String, Integer> stageOf)
+    {
+        Map<String, Integer> sectionOf = new HashMap<>(stageOf);
+        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
+        List<Quest> byDepth = new ArrayList<>(quests);
+        byDepth.sort(Comparator.comparing(q -> depth.getOrDefault(q.id(), 0)));
+        for (Quest quest : byDepth)
+        {
+            if (!sectionOf.containsKey(quest.id()))
+            {
+                sectionOf.put(quest.id(), quest.prerequisites().stream().map(sectionOf::get).filter(java.util.Objects::nonNull)
+                        .findFirst().orElse(0));
+            }
+        }
+        List<Chapter.Section> out = new ArrayList<>();
+        for (int s = 0; s < tutorial.stages().size(); s++)
+        {
+            int stage = s;
+            List<String> ids = quests.stream().map(Quest::id).filter(id -> sectionOf.get(id) == stage).toList();
+            out.add(new Chapter.Section(tutorial.stages().get(s).name(), ids, tutorial.stages().get(s).intro()));
+        }
+        return flowForward(out, quests, true);
+    }
+
+    /** As {@link #flowForward(List, List)}; with {@code keepOrder}, ready sections keep their given order (a tutorial's stages). */
+    public static List<Chapter.Section> flowForward(List<Chapter.Section> sections, List<Quest> quests, boolean keepOrder)
+    {
         if (sections.isEmpty())
         {
             return sections;
@@ -114,7 +152,7 @@ public final class Sections
         {
             ordered.add(new Chapter.Section(Chapter.MORE, unlisted));
         }
-        ordered = topological(ordered, quests, depth);
+        ordered = topological(ordered, quests, depth, keepOrder);
         Map<String, Integer> sectionOf = new HashMap<>();
         for (int i = 0; i < ordered.size(); i++)
         {
@@ -182,7 +220,8 @@ public final class Sections
      * quests it needs; among the sections that are ready, the one with the shallowest mean depth
      * goes first. Sections that need each other (a cycle) are taken by mean depth.
      */
-    static List<Chapter.Section> topological(List<Chapter.Section> sections, List<Quest> quests, Map<String, Integer> depth)
+    static List<Chapter.Section> topological(List<Chapter.Section> sections, List<Quest> quests, Map<String, Integer> depth,
+                                             boolean keepOrder)
     {
         Map<String, Integer> origin = new HashMap<>();
         for (int i = 0; i < sections.size(); i++)
@@ -224,7 +263,7 @@ public final class Sections
                     continue;
                 }
                 boolean ready = placed.containsAll(needs.get(i));
-                if (best < 0 || ready && !bestReady || ready == bestReady && mean[i] < mean[best])
+                if (best < 0 || ready && !bestReady || ready == bestReady && !keepOrder && mean[i] < mean[best])
                 {
                     best = i;
                     bestReady = ready;

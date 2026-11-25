@@ -64,12 +64,13 @@ public final class QuestWriter
             return;
         }
         PackInputs inputs = LivePackInputs.collect(mc.level, mc.getConnection().levels(), QuestClient.advancements(mc));
-        SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
+        SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials());
         LiveRegistry registry = LiveRegistry.of(inputs);
         Map<String, Job> jobs = new LinkedHashMap<>();
         for (String modId : mods)
         {
-            graph.chapter(modId).filter(c -> Chapter.SKELETON.equals(c.author())).ifPresent(chapter ->
+            // A chapter that follows a tutorial keeps its quests and the tutorial's words.
+            graph.chapter(modId).filter(c -> Chapter.SKELETON.equals(c.author()) && builder.tutorial(modId) == null).ifPresent(chapter ->
                     jobs.put(modId, new Job(chapter, builder.candidates(modId), knowledge(mc, chapter, builder.candidates(modId), builder))));
         }
         if (jobs.isEmpty())

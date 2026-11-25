@@ -53,7 +53,7 @@ public final class QuestGameTests
             inputs = LivePackInputs.collect(helper.getLevel(), server.levelKeys(), server.getAdvancements().getAllAdvancements());
             String fingerprint = ModpackFingerprint.fromMods(inputs.mods().stream()
                     .map(m -> new ModEntry(m.id(), m.version())).toList());
-            graph = new SkeletonBuilder(inputs, LivePackInputs.guides()).build(fingerprint, "gametest", null);
+            graph = new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()).build(fingerprint, "gametest", null);
             StringBuilder summary = new StringBuilder("Quest graph: " + graph.chapters().size() + " chapters, "
                     + graph.questCount() + " quests, " + graph.modEdges().size() + " edges, " + graph.questLinks().size()
                 + " quest links");
@@ -93,7 +93,7 @@ public final class QuestGameTests
     public static void everyContentModHasAChapter(GameTestHelper helper)
     {
         QuestGraph built = graph(helper);
-        Set<String> content = new SkeletonBuilder(inputs, LivePackInputs.guides()).contentMods();
+        Set<String> content = new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()).contentMods();
         Set<String> missing = new TreeSet<>(content);
         built.chapters().forEach(c -> missing.remove(c.modId()));
         helper.assertTrue(missing.isEmpty(), "content mods without a chapter: " + missing);
@@ -134,7 +134,7 @@ public final class QuestGameTests
         QuestGraph saved = new QuestGraph("old", "before", mods, others,
                 built.modEdges().stream().filter(e -> !e.touches(changed)).toList());
 
-        QuestUpdater.Update update = QuestUpdater.update(saved, new SkeletonBuilder(inputs, LivePackInputs.guides()), built.fingerprint(), "after");
+        QuestUpdater.Update update = QuestUpdater.update(saved, new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()), built.fingerprint(), "after");
         helper.assertTrue(!update.full(), "a saved graph must give a partial rebuild");
         helper.assertTrue(update.rebuilt().equals(Set.of(changed)), "rebuilt " + update.rebuilt() + ", expected " + changed);
         for (Chapter chapter : others)

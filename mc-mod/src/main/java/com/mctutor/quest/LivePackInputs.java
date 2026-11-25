@@ -69,6 +69,12 @@ public final class LivePackInputs
         return (modId, query, limit) -> ModGuides.library().search(query, limit, mod -> mod.equals(modId));
     }
 
+    /** Progression tutorials from the mod guide folders. */
+    public static com.mctutor.knowledge.guide.Tutorial.Source tutorials()
+    {
+        return modId -> ModGuides.library().tutorial(modId);
+    }
+
     public static Set<String> skipped()
     {
         return ModGuides.library().skipped().keySet();

@@ -48,6 +48,12 @@ public final class MilestoneRanker
     /** Every candidate for {@code modId}, best first within each group. */
     public static List<Candidate> candidates(PackInputs inputs, RecipeStats stats, String modId)
     {
+        return candidates(inputs, stats, modId, Set.of());
+    }
+
+    /** @param mentioned item ids the mod's guides name; they score {@link #GUIDE_BONUS} higher */
+    public static List<Candidate> candidates(PackInputs inputs, RecipeStats stats, String modId, Set<String> mentioned)
+    {
         Map<String, String> names = itemNames(inputs);
         List<Candidate> out = new ArrayList<>();
         inputs.dimensions().stream().filter(d -> PackInputs.namespace(d).equals(modId)).sorted().forEach(d -> out.add(
@@ -66,7 +72,7 @@ public final class MilestoneRanker
                         adv.description() == null ? "" : adv.description(), List.of("advancement:" + adv.id())));
             }
         }
-        out.addAll(rankItems(inputs, stats, modId, names));
+        out.addAll(rankItems(inputs, stats, modId, names, mentioned));
         return out;
     }
 
@@ -75,6 +81,8 @@ public final class MilestoneRanker
             "_trapdoor", "_button", "_pressure_plate", "_sign", "_hanging_sign", "_carpet", "_banner", "_bed", "_pillar");
     /** An item with this score qualifies; lower ones only fill a chapter up to {@link #MIN_QUESTS}. */
     static final double FILL_SCORE = 1.0;
+    /** Added to the score of an item the mod's guides name. */
+    static final double GUIDE_BONUS = 2.0;
     /** Items picked per family of ids sharing a first or last word, before it grows with the chapter. */
     static final int FAMILY_CAP = 2;
 
@@ -97,6 +105,17 @@ public final class MilestoneRanker
      * waystones), fold into their best member.
      */
     public static List<Candidate> rankItems(PackInputs inputs, RecipeStats stats, String modId, Map<String, String> names)
+    {
+        return rankItems(inputs, stats, modId, names, Set.of());
+    }
+
+    /**
+     * As {@link #rankItems(PackInputs, RecipeStats, String, Map)}; an item the mod's guides name
+     * (written from its wiki) scores {@link #GUIDE_BONUS} higher, so what the wiki teaches wins over
+     * what recipes merely list.
+     */
+    public static List<Candidate> rankItems(PackInputs inputs, RecipeStats stats, String modId, Map<String, String> names,
+                                            Set<String> mentioned)
     {
         Map<String, Integer> modUses = new HashMap<>();
         for (RecipeRecord recipe : inputs.recipes())
@@ -122,7 +141,8 @@ public final class MilestoneRanker
             boolean made = !stats.producing(item.id()).isEmpty();
             double reach = uses < 2 ? 0 : uses * (uses / (double) Math.max(uses, stats.globalUses(item.id())));
             double score = reach + (item.machine() && (made || uses > 0) ? MACHINE_BONUS : 0)
-                    + (made ? 0.25 + END_PRODUCT * craftedInputs(item.id(), stats) : 0);
+                    + (made ? 0.25 + END_PRODUCT * craftedInputs(item.id(), stats) : 0)
+                    + (mentioned.contains(item.id()) ? GUIDE_BONUS : 0);
             if (score <= 0.25)
             {
                 continue;

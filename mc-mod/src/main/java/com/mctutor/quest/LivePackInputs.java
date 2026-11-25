@@ -66,7 +66,20 @@ public final class LivePackInputs
     /** The bundled and user mod guides, searched within one mod. */
     public static GuideHowTo.Search guides()
     {
-        return (modId, query, limit) -> ModGuides.library().search(query, limit, mod -> mod.equals(modId));
+        return new GuideHowTo.Search()
+        {
+            @Override
+            public List<com.mctutor.knowledge.guide.GuideSection> search(String modId, String query, int limit)
+            {
+                return ModGuides.library().search(query, limit, mod -> mod.equals(modId));
+            }
+
+            @Override
+            public List<com.mctutor.knowledge.guide.GuideSection> all(String modId)
+            {
+                return ModGuides.library().sections(modId);
+            }
+        };
     }
 
     /** Progression tutorials from the mod guide folders. */

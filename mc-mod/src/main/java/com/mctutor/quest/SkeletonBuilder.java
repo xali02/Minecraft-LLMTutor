@@ -125,7 +125,28 @@ public final class SkeletonBuilder
     /** Every candidate milestone of {@code modId}, for the LLM pass to choose from. */
     public List<MilestoneRanker.Candidate> candidates(String modId)
     {
-        return MilestoneRanker.candidates(inputs, stats, modId);
+        return MilestoneRanker.candidates(inputs, stats, modId, mentioned(modId));
+    }
+
+    private static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("`([a-z0-9_.-]+:[a-z0-9_/.-]+)`");
+    private final Map<String, Set<String>> mentioned = new HashMap<>();
+
+    /** Item ids the mod's guide passages name in backticks, as the guides write ids. */
+    Set<String> mentioned(String modId)
+    {
+        return mentioned.computeIfAbsent(modId, id ->
+        {
+            Set<String> out = new HashSet<>();
+            for (com.mctutor.knowledge.guide.GuideSection section : guides.all(id))
+            {
+                java.util.regex.Matcher m = ID.matcher(section.text());
+                while (m.find())
+                {
+                    out.add(m.group(1));
+                }
+            }
+            return out;
+        });
     }
 
     /** The whole graph; chapters keep the map positions they had in {@code previous}, if given. */

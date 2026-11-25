@@ -8,11 +8,17 @@ mods and shows it in a quest book:
   recipes use another's items, a declared dependency, or shared material tags).
 - **Mod chapter**: the mod's milestones (key machines, core items,
   dimensions, bosses, advancements), laid out by what each needs first: the
-  parts in its recipe, the machine that makes it (an iron sheet comes after
-  the mechanical press) and the advancement before it. The number of quests
-  grows with the mod's content (no fixed limit); a chapter of more than 20
-  quests is split into sections, and a section never needs a quest of a later
-  one. Each section opens with an intro from the mod guide.
+  parts in its recipe, the machine that makes it or one of its parts (an iron
+  sheet, and a copper valve handle made from a copper sheet, come after the
+  mechanical press) and the advancement before it. A mod whose guide folder
+  has a progression tutorial (Create and Farmer's Delight) takes its item
+  quests, its sections and their order from that tutorial: each stage is a
+  section and each step a quest opening with the tutorial's note. Other mods
+  pick items by how their recipes use them, with a bonus for items the mod
+  guide names. The number of quests grows with the mod's content (no fixed
+  limit); a chapter of more than 20 quests is split into sections, and a
+  section never needs a quest of a later one. Each section opens with an intro
+  from the mod guide.
 - **Links between mods**: a quest that uses another mod's milestone item shows
   that quest as recommended first. These links never lock a quest, and they are
   capped so the graph stays readable.
@@ -101,6 +107,13 @@ including those without a guide; it feeds the chapter-writing pass and
 `/aitutor` (`search_game_knowledge`). Your own notes go in `config/mctutor/mod_guides/<modid>/` (also with a
 `sources.md`).
 
+A guide folder may hold a `tutorial.md`: the mod's progression as `## `
+stages, each with a short intro and step lines
+``- `modid:item`: why and how``, in the order a player makes them. It is
+indexed like the other notes and decides the mod's quests (see Mod chapter);
+one in your config folder replaces the bundled one. Chapters built from a
+tutorial are not rewritten by the chapter-writing pass.
+
 To test with release mods in the dev runtime, put the jars in
 `mc-mod/dev-mods/` (see `mc-mod/dev-mods/README.md`).
 
@@ -111,7 +124,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout.
 ```powershell
 cd mc-mod
 .\gradlew.bat build              # JUnit tests
-.\gradlew.bat runGameTestServer  # 8 in-world GameTests
+.\gradlew.bat runGameTestServer  # 9 in-world GameTests
 ```
 
 The quest GameTests build the graph from the mods loaded in the test server,
@@ -120,5 +133,7 @@ resolves, the link caps and section size hold, that a changed mod set
 rebuilds only the changed chapter, and that chapters are connected: no quest
 needs one of a later section, and in Create and Farmer's Delight almost every
 quest has a prerequisite or a follower, sections are at least 3 columns deep,
-a machine-made item comes after its machine, every quest with a follower names
-it in its Next line, and at least half carry a guide passage.
+an item comes after the machines that make it or its parts, every quest with a
+follower names it in its Next line, and at least half carry a guide passage.
+They also check that every tutorial step names a registered item and that
+every Create item quest is a step of its tutorial.

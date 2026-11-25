@@ -17,7 +17,7 @@ advancement tree is read from the integrated server.
 | `client/knowledge` | Knowledge pack export (recipes, tags, advancement tree), `KnowledgeIndex`, `RecipeChain` |
 | `client/engine` | `DeepSeekClient`, `EngineConfig`, `ToolLoop`, `AnswerService`, `TutorEngine` (entry for `/aitutor`), lookup tools |
 | `knowledge` | `Bm25Index`, `ModKnowledgeBase` (one document per item, block, creature and mod, from the registries and recipes of the client or server level), `ModCapabilities` (registry profile of a mod) |
-| `knowledge/guide` | Mod guides: `GuideParser`, `GuideLibrary` (folders, BM25 search), `ModGuides` (bundled and config folders, installed-mod filter) |
+| `knowledge/guide` | Mod guides: `GuideParser`, `GuideLibrary` (folders, BM25 search, tutorials), `Tutorial` (progression tutorial of a guide folder), `ModGuides` (bundled and config folders, installed-mod filter) |
 | `gametest` | In-world GameTests |
 
 ## Quest graph (`quest`)
@@ -52,7 +52,8 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   and end products built from crafted parts get a bonus. Stonecutter and shape
   variants (stairs, slabs, walls...) and recolouring recipes do not count, and
   colour and wood variants (an oak and a birch cabinet) fold together. An item
-  with a score of at least 1 qualifies;
+  the mod's guide passages name in backticks (`` `create:shaft` ``) scores 2
+  more. An item with a score of at least 1 qualifies;
 - sizes the chapter by rule, with no fixed cap: every dimension, boss and
   task or goal advancement of the mod, the square root of its number of
   challenge advancements, and `ceil(2.5 * sqrt(q))` of its `q` qualifying
@@ -69,10 +70,14 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   target; an advancement the item it shows, when that is the mod's own and not
   used by every mod). Quest B needs the providers of the items in its
   `RecipeChain` (for an advancement other than the root, the chain of the item
-  it shows, never one of its own descendants), the provider of the station
-  its item needs (unless the item can also be crafted by hand), and, for an
-  advancement, its nearest picked ancestor. `PrerequisiteGraph` breaks cycles
-  and removes links implied by others (transitive reduction);
+  it shows, never one of its own descendants), the providers of the stations
+  it needs (`chainStations`: the item's own, unless it can also be crafted by
+  hand, and those of the mod's own parts it cannot do without that only a
+  machine makes, followed through its main recipe: a copper valve handle needs
+  a copper sheet, so the mechanical press), for an advancement the quest that
+  provides the item it shows, and, for an advancement, its nearest picked
+  ancestor. `PrerequisiteGraph` breaks cycles and removes links implied by
+  others (transitive reduction);
 - splits chapters of more than 20 quests into sections (`Sections`):
   advancements by branch of the mod's advancement tree (a branch of more than
   20 splits again one level deeper), dimensions and bosses into
@@ -84,6 +89,16 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   are ordered after the sections they need, a prerequisite still in a later
   section moves into the earliest section that needs it, and sections above
   20 are cut in depth order, so no quest needs one of a later section;
+- builds a mod with a progression tutorial (`Tutorial`, below) from it
+  instead: its steps are the item quests, with the mod's dimensions, bosses
+  and advancements as above and any missing station. A step's note opens its
+  quest (or the advancement that shows its item). An advancement that is a
+  step does not follow the advancement tree, since a mod's tree is often one
+  display chain; within a stage, a step that needs nothing of its own stage
+  follows the step before it. Each stage is a section with its prose as intro;
+  other quests join the stage of their latest prerequisite, and the stages
+  keep their order wherever their prerequisites allow
+  (`Sections.stages`, `flowForward` keeping order);
 - writes the tutorial text (`TutorialText`): the advancement's own text, a
   `How:` line (the station and ingredients by name), a `Guide:` line and a
   `Next:` line (the quests that need this one, or what the item makes, dyed
@@ -144,7 +159,8 @@ dropped and listed back for up to two correction rounds; a section that still
 fails keeps its skeleton quests. Prerequisites are resolved across the whole
 chapter and reduced again, and the sections are put back in prerequisite order
 (`Sections.flowForward`). `QuestWriter` runs this on a background thread for
-every chapter still marked `skeleton`, one mod at a time, saving after each,
+every chapter still marked `skeleton` whose mod has no tutorial (a tutorial
+chapter keeps its quests and the tutorial's words), one mod at a time, saving after each,
 so a large pack is written across sessions while the player plays. The
 knowledge-base facts are read on the main thread before the worker starts.
 
@@ -197,6 +213,12 @@ loaded only if it has a `sources.md`. Each file may start with front matter
 (`title`, `sources`, `aliases`); the body is cut into passages at `## `
 headings and at paragraph breaks past 900 characters. The BM25 tokenizer
 splits Han text into bigrams, so Chinese questions match.
+
+A folder's `tutorial.md` (`Tutorial`) is also kept whole: each `## ` heading is
+a stage, the prose under it the stage's intro, and each line
+``- `modid:item`: note`` a step, in the order a player makes them. A user's
+`tutorial.md` replaces the bundled one. Create and Farmer's Delight have one;
+the `tutorialStepsAreRegisteredItems` GameTest checks every step id.
 
 `mod_guides/skipped.txt` lists loaded mods left without a guide (libraries).
 The `everyLoadedModHasAGuideOrIsSkipped` GameTest fails for any other loaded

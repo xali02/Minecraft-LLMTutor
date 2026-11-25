@@ -24,6 +24,12 @@ public final class GuideHowTo
     {
         List<GuideSection> search(String modId, String query, int limit);
 
+        /** Every guide passage of {@code modId}; empty when the search cannot list them. */
+        default List<GuideSection> all(String modId)
+        {
+            return List.of();
+        }
+
         Search NONE = (modId, query, limit) -> List.of();
     }
 

@@ -81,6 +81,7 @@ Fluid pipes and pumps move water, lava, honey and chocolate. Spouts fill items, 
 Rose quartz gives the electron tube, and sequenced assembly gives the precision mechanism; together with brass they build the smart machines.
 
 - `create:rose_quartz`: One nether quartz and eight redstone.
+- `create:sand_paper`: Paper and sand. Hold it and use it to polish the item in your other hand.
 - `create:polished_rose_quartz`: Use sandpaper on rose quartz.
 - `create:electron_tube`: Polished rose quartz on an iron sheet. Goes into every smart block.
 - `create:deployer`: Acts like a player's hand: uses or places the item it holds on the block in front of it. Deployers on a belt run sequenced assembly.

@@ -191,6 +191,37 @@ class SkeletonBuilderTest
     }
 
     @Test
+    void itemsTheGuidesNameRankAboveItemsTheyDoNot()
+    {
+        com.mctutor.knowledge.guide.GuideSection notes = new com.mctutor.knowledge.guide.GuideSection("gears", "Gears: basics",
+                "Plates", "Press `gears:plate` from iron; plates armour every later machine.", List.of(), List.of());
+        GuideHowTo.Search guides = new GuideHowTo.Search()
+        {
+            @Override
+            public List<com.mctutor.knowledge.guide.GuideSection> search(String modId, String query, int limit)
+            {
+                return List.of();
+            }
+
+            @Override
+            public List<com.mctutor.knowledge.guide.GuideSection> all(String modId)
+            {
+                return modId.equals("gears") ? List.of(notes) : List.of();
+            }
+        };
+        List<MilestoneRanker.Candidate> without = new SkeletonBuilder(TestPacks.pack(false)).candidates("gears").stream()
+                .filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).toList();
+        List<MilestoneRanker.Candidate> with = new SkeletonBuilder(TestPacks.pack(false), guides).candidates("gears").stream()
+                .filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).toList();
+        int before = without.stream().map(MilestoneRanker.Candidate::target).toList().indexOf("gears:plate");
+        int after = with.stream().map(MilestoneRanker.Candidate::target).toList().indexOf("gears:plate");
+        assertTrue(before > 0 && after < before, "plate moves up: " + before + " -> " + after);
+        double scoreBefore = without.get(before).score();
+        assertEquals(scoreBefore + MilestoneRanker.GUIDE_BONUS, with.get(after).score(), 1e-9);
+        assertEquals(Set.of("gears:plate"), new SkeletonBuilder(TestPacks.pack(false), guides).mentioned("gears"));
+    }
+
+    @Test
     void tutorialDecidesTheItemQuestsTheirStagesAndOrder()
     {
         PackInputs base = TestPacks.pack(false);

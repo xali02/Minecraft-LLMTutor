@@ -67,6 +67,9 @@ public class QuestScreen extends Screen
     private int sectionIndex;
     private String selectedQuest;
     private double panX;
+    /** How far the detail panel's text is scrolled up, and how tall it was when last drawn. */
+    private int panelScroll;
+    private int panelContent;
     private double panY;
     private double zoom = 1.0;
     private boolean dragging;
@@ -485,6 +488,12 @@ public class QuestScreen extends Screen
 
     // ------------------------------------------------------------------ detail panel
 
+    /** Top of the action buttons pinned to the bottom of the detail panel. */
+    private int buttonsTop()
+    {
+        return height - 4 - 22 * detailButtons.size();
+    }
+
     private void renderPanel(GuiGraphics g, QuestGraph graph, QuestProgress progress)
     {
         if (chapterId == null)
@@ -494,7 +503,10 @@ public class QuestScreen extends Screen
         int x = width - PANEL_WIDTH;
         g.fill(x, TOP, width, height, 0xE0101010);
         g.vLine(x, TOP, height, 0xFF505050);
-        int y = TOP + 6;
+        int bottom = detailButtons.isEmpty() ? height : buttonsTop() - 2;
+        g.enableScissor(x + 1, TOP, width, bottom);
+        int top = TOP + 6 - panelScroll;
+        int y = top;
         int w = PANEL_WIDTH - 12;
         Optional<Chapter> chapter = graph.chapter(chapterId);
         Optional<Quest> quest = selectedQuest == null ? Optional.empty() : graph.quest(selectedQuest);
@@ -503,16 +515,37 @@ public class QuestScreen extends Screen
             if (chapter.isPresent())
             {
                 y = text(g, Component.literal(chapter.get().title()).withStyle(net.minecraft.ChatFormatting.BOLD), x + 6, y, w, 0xFFFFFF);
+                Optional<Chapter.Section> view = section(chapter.get());
+                if (chapter.get().views().size() > 1 && view.isPresent())
+                {
+                    y = text(g, Component.literal(view.get().name()).withStyle(net.minecraft.ChatFormatting.UNDERLINE), x + 6, y + 4,
+                            w, 0xE0B030);
+                    if (!view.get().intro().isBlank())
+                    {
+                        y = text(g, Component.literal(view.get().intro()), x + 6, y + 2, w, 0xE0E0E0);
+                    }
+                }
                 y = text(g, Component.literal(chapter.get().summary()), x + 6, y + 4, w, 0xC0C0C0);
-                text(g, Component.literal("Click a quest for details."), x + 6, y + 6, w, 0x808080);
+                y = text(g, Component.literal("Click a quest for details."), x + 6, y + 6, w, 0x808080);
             }
+            finishPanel(g, y, top, bottom);
             return;
         }
         Quest q = quest.get();
         g.renderItem(stack(q.icon()), x + 6, y);
         y = text(g, Component.literal(q.title()).withStyle(net.minecraft.ChatFormatting.BOLD), x + 26, y + 4, w - 20, 0xFFFFFF);
         y = text(g, Component.literal(statusText(progress.status(q)) + " - " + goal(q)), x + 6, y + 4, w, 0xA0A0A0);
-        y = text(g, Component.literal(q.description()), x + 6, y + 4, w, 0xE0E0E0);
+        y += 2;
+        for (String line : q.description().split("\n"))
+        {
+            if (line.isBlank())
+            {
+                continue;
+            }
+            int color = line.startsWith("How:") ? 0xC8E0FF : line.startsWith("Guide:") ? 0xD8D0B0
+                    : line.startsWith("Next:") ? 0xE0B030 : 0xE0E0E0;
+            y = text(g, Component.literal(line), x + 6, y + 2, w, color);
+        }
         if (q.kind().targetsItem())
         {
             y = recipe(g, q.target().id(), x + 6, y + 6);
@@ -525,6 +558,17 @@ public class QuestScreen extends Screen
                 String title = graph.quest(pre).map(Quest::title).orElse(pre);
                 y = text(g, Component.literal((progress.isDone(pre) ? "[x] " : "[ ] ") + title), x + 10, y, w - 4,
                         progress.isDone(pre) ? 0x7FD08A : 0xC0C0C0);
+            }
+        }
+        List<Quest> unlocks = chapter.map(c -> c.quests().stream().filter(o -> o.prerequisites().contains(q.id())).toList())
+                .orElse(List.of());
+        if (!unlocks.isEmpty())
+        {
+            y = text(g, Component.literal("Unlocks:"), x + 6, y + 4, w, 0xFFFFFF);
+            for (Quest next : unlocks)
+            {
+                y = text(g, Component.literal((progress.isDone(next.id()) ? "[x] " : "> ") + next.title()), x + 10, y, w - 4,
+                        progress.isDone(next.id()) ? 0x7FD08A : 0xE0B030);
             }
         }
         List<com.mctutor.quest.QuestLink> into = graph.linksInto(q.id());
@@ -548,10 +592,26 @@ public class QuestScreen extends Screen
         {
             y = text(g, Component.literal("Sources: " + String.join(", ", q.sources())), x + 6, y + 4, w, 0x808080);
         }
-        int buttonY = Math.max(y + 6, 0);
-        for (Button b : detailButtons)
+        finishPanel(g, y, top, bottom);
+    }
+
+    /** Ends the panel's scissor, keeps the scroll in range and draws a scroll bar when the text is taller than the panel. */
+    private void finishPanel(GuiGraphics g, int y, int top, int bottom)
+    {
+        g.disableScissor();
+        panelContent = y - top + 6;
+        int visible = bottom - TOP;
+        panelScroll = Mth.clamp(panelScroll, 0, Math.max(0, panelContent - visible));
+        if (panelContent > visible)
         {
-            b.setY(buttonY);
+            int barHeight = Math.max(12, visible * visible / panelContent);
+            int barY = TOP + (visible - barHeight) * panelScroll / Math.max(1, panelContent - visible);
+            g.fill(width - 3, barY, width - 1, barY + barHeight, 0xFF808080);
+        }
+        int buttonY = buttonsTop();
+        for (Button button : detailButtons)
+        {
+            button.setY(buttonY);
             buttonY += 22;
         }
     }
@@ -621,6 +681,7 @@ public class QuestScreen extends Screen
         rebuildSectionButtons();
         detailButtons.forEach(this::removeWidget);
         detailButtons.clear();
+        panelScroll = 0;
         Optional<Quest> quest = selectedQuest == null ? Optional.empty()
                 : QuestClient.graph().flatMap(g -> g.quest(selectedQuest));
         if (quest.isEmpty() || chapterId == null)
@@ -743,6 +804,12 @@ public class QuestScreen extends Screen
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta)
     {
+        if (chapterId != null && mouseX >= width - PANEL_WIDTH && mouseY > TOP)
+        {
+            // Scroll the detail panel's text, ten pixels a line.
+            panelScroll = Math.max(0, panelScroll - (int) Math.round(delta * 20));
+            return true;
+        }
         if (mouseX < canvasRight() && mouseY > TOP)
         {
             double old = zoom;

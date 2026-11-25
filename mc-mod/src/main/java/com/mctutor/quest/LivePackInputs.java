@@ -63,6 +63,12 @@ public final class LivePackInputs
         return out;
     }
 
+    /** The bundled and user mod guides, searched within one mod. */
+    public static GuideHowTo.Search guides()
+    {
+        return (modId, query, limit) -> ModGuides.library().search(query, limit, mod -> mod.equals(modId));
+    }
+
     public static Set<String> skipped()
     {
         return ModGuides.library().skipped().keySet();

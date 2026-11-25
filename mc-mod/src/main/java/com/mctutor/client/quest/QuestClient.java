@@ -144,6 +144,8 @@ public final class QuestClient
     @SubscribeEvent
     public static void onRecipesUpdated(RecipesUpdatedEvent event)
     {
+        // New recipes from the server make the game knowledge base stale.
+        com.mctutor.knowledge.ModKnowledgeBase.invalidate();
         if (!loadedForThisWorld)
         {
             loadedForThisWorld = true;
@@ -178,7 +180,7 @@ public final class QuestClient
             {
                 setGraph(previous);
             }
-            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs), fingerprint, now()));
+            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides()), fingerprint, now()));
         }
         catch (IOException | RuntimeException error)
         {
@@ -200,7 +202,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the tutorial...", inputs ->
             {
-                SkeletonBuilder builder = new SkeletonBuilder(inputs);
+                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
                 QuestGraph built = builder.build(fingerprint, now(), current);
                 Set<String> all = new java.util.TreeSet<>();
                 built.chapters().forEach(c -> all.add(c.modId()));
@@ -211,7 +213,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the " + modId + " chapter...", inputs ->
             {
-                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs), modId, now());
+                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides()), modId, now());
                 return new QuestUpdater.Update(rebuilt, rebuilt.chapter(modId).isPresent() ? Set.of(modId) : Set.of(),
                         rebuilt.chapter(modId).isPresent() ? Set.of() : Set.of(modId), false);
             });

@@ -2,7 +2,7 @@ package com.mctutor.knowledge;
 
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
@@ -66,7 +66,7 @@ public final class ModCapabilities
         CACHE.clear();
     }
 
-    public static List<Profile> all(ServerLevel level)
+    public static List<Profile> all(Level level)
     {
         List<Profile> out = new ArrayList<>();
         for (IModInfo info : ModList.get().getMods())
@@ -76,12 +76,12 @@ public final class ModCapabilities
         return out;
     }
 
-    public static Profile of(ServerLevel level, String modId)
+    public static Profile of(Level level, String modId)
     {
         return CACHE.computeIfAbsent(modId, id -> build(level, id));
     }
 
-    private static Profile build(ServerLevel level, String modId)
+    private static Profile build(Level level, String modId)
     {
         String name = modId;
         String version = "";

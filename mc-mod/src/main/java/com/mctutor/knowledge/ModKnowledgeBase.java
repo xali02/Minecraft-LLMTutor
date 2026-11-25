@@ -3,7 +3,7 @@ package com.mctutor.knowledge;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
@@ -32,11 +32,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Retrieval layer over everything the server knows about its content, vanilla and modded alike:
- * one document per item, block, creature and mod. Built lazily from the
- * live registries, tags and recipe list, so a newly installed mod is covered automatically.
- * Callers retrieve the documents matching a query instead of receiving the whole game.
- * Rebuilt after {@link #invalidate} (datapack reload).
+ * Retrieval layer over everything the game knows about its content, vanilla and modded alike:
+ * one document per item, block, creature and mod, built lazily from the live registries, tags
+ * and recipe list of a level (client or server), so a newly installed mod is covered without
+ * a hand-written guide. Callers retrieve the documents matching a query or an id. Rebuilt after
+ * {@link #invalidate} (new recipes or a datapack reload).
  */
 public final class ModKnowledgeBase
 {
@@ -56,28 +56,50 @@ public final class ModKnowledgeBase
     {
     }
 
+    private static volatile Map<String, List<Doc>> byId;
+
+    /** Drops the index; the next use rebuilds it (datapack reload, new recipes from the server). */
     public static void invalidate()
     {
         index = null;
+        byId = null;
+        ModCapabilities.clear();
     }
 
-    public static List<Bm25Index.Hit<Doc>> search(ServerLevel level, String query, int limit)
+    public static List<Bm25Index.Hit<Doc>> search(Level level, String query, int limit)
     {
         return index(level).search(query, limit);
     }
 
     /** The documents about one id (an item and its block can both have one). */
-    public static List<Doc> byId(ServerLevel level, String id)
+    public static List<Doc> byId(Level level, String id)
     {
-        return index(level).documents().stream().filter(d -> d.id().equals(id)).toList();
+        Map<String, List<Doc>> ids = byId;
+        if (ids == null)
+        {
+            Map<String, List<Doc>> built = new HashMap<>();
+            index(level).documents().forEach(d -> built.computeIfAbsent(d.id(), k -> new ArrayList<>()).add(d));
+            ids = built;
+            byId = built;
+        }
+        return ids.getOrDefault(id, List.of());
     }
 
-    public static int size(ServerLevel level)
+    /**
+     * The built index, for reading from another thread: searching it does not touch the game.
+     * Call on the thread that owns {@code level}, since building reads its recipes.
+     */
+    public static Bm25Index<Doc> snapshot(Level level)
+    {
+        return index(level);
+    }
+
+    public static int size(Level level)
     {
         return index(level).size();
     }
 
-    private static Bm25Index<Doc> index(ServerLevel level)
+    private static Bm25Index<Doc> index(Level level)
     {
         Bm25Index<Doc> current = index;
         if (current == null)
@@ -90,7 +112,7 @@ public final class ModKnowledgeBase
         return current;
     }
 
-    private static Bm25Index<Doc> build(ServerLevel level)
+    private static Bm25Index<Doc> build(Level level)
     {
         Bm25Index<Doc> out = new Bm25Index<>();
         RegistryAccess access = level.registryAccess();

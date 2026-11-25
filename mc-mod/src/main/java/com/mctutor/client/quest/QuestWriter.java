@@ -3,6 +3,7 @@ package com.mctutor.client.quest;
 import com.mctutor.client.engine.ChatMessage;
 import com.mctutor.client.engine.DeepSeekClient;
 import com.mctutor.client.engine.EngineConfig;
+import com.mctutor.knowledge.ModKnowledgeBase;
 import com.mctutor.knowledge.guide.GuideSection;
 import com.mctutor.knowledge.guide.ModGuides;
 import com.mctutor.quest.Chapter;
@@ -25,7 +26,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Runs the LLM writing pass over skeleton chapters in the background, one mod at a time, saving
+ * Runs the LLM writing pass over skeleton chapters in the background, one mod at a time (one
+ * model call per section), saving
  * after each so a large pack is written across sessions while the player plays. Skipped
  * without an API key; chapters stay as the skeleton built them.
  */
@@ -34,6 +36,7 @@ public final class QuestWriter
     private static final Logger LOGGER = LogUtils.getLogger();
     static final int GUIDE_PASSAGES = 4;
     static final int GUIDE_CHARS = 600;
+    static final int FACT_CHARS = 360;
     private static volatile boolean running;
 
     private QuestWriter()
@@ -61,13 +64,13 @@ public final class QuestWriter
             return;
         }
         PackInputs inputs = LivePackInputs.collect(mc.level, mc.getConnection().levels(), QuestClient.advancements(mc));
-        SkeletonBuilder builder = new SkeletonBuilder(inputs);
+        SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
         LiveRegistry registry = LiveRegistry.of(inputs);
         Map<String, Job> jobs = new LinkedHashMap<>();
         for (String modId : mods)
         {
             graph.chapter(modId).filter(c -> Chapter.SKELETON.equals(c.author())).ifPresent(chapter ->
-                    jobs.put(modId, new Job(chapter, builder.candidates(modId), guides(modId, chapter.title()))));
+                    jobs.put(modId, new Job(chapter, builder.candidates(modId), knowledge(mc, chapter, builder.candidates(modId)))));
         }
         if (jobs.isEmpty())
         {
@@ -84,7 +87,7 @@ public final class QuestWriter
             int accepted = 0;
             for (Job job : jobs.values())
             {
-                ChapterWriter.Result result = ChapterWriter.write(job.skeleton(), job.candidates(), job.guides(), registry,
+                ChapterWriter.Result result = ChapterWriter.write(job.skeleton(), job.candidates(), job.knowledge(), registry,
                         (system, turns) -> complete(client, system, turns));
                 done++;
                 if (result.accepted())
@@ -117,19 +120,56 @@ public final class QuestWriter
         });
     }
 
-    private record Job(Chapter skeleton, List<MilestoneRanker.Candidate> candidates, List<String> guides)
+    private record Job(Chapter skeleton, List<MilestoneRanker.Candidate> candidates, ChapterWriter.Knowledge knowledge)
     {
     }
 
-    private static List<String> guides(String modId, String modName)
+    /**
+     * What the writer reads for one chapter: guide passages of that mod for each section (searched
+     * on the worker; the guide index is read-only), and the game knowledge base's documents for
+     * every quest and candidate target, read here on the main thread because building the
+     * knowledge base reads the level's recipes.
+     */
+    private static ChapterWriter.Knowledge knowledge(Minecraft mc, Chapter chapter, List<MilestoneRanker.Candidate> candidates)
     {
-        List<String> out = new ArrayList<>();
-        for (GuideSection section : ModGuides.library().search(modName + " " + modId + " progression getting started",
-                GUIDE_PASSAGES, mod -> mod.equals(modId)))
+        Map<String, String> facts = new java.util.HashMap<>();
+        List<String> targets = new ArrayList<>();
+        chapter.quests().forEach(q -> targets.add(q.target().id()));
+        candidates.stream().limit(20).forEach(c -> targets.add(c.target()));
+        for (String target : targets)
         {
-            out.add(section.render(GUIDE_CHARS));
+            StringBuilder text = new StringBuilder();
+            for (String id : List.of(target, "block:" + target, "entity:" + target))
+            {
+                ModKnowledgeBase.byId(mc.level, id).forEach(d -> text.append(text.length() == 0 ? "" : " | ").append(d.text()));
+            }
+            if (text.length() > 0)
+            {
+                facts.put(target, text.length() > FACT_CHARS ? text.substring(0, FACT_CHARS) + "..." : text.toString());
+            }
         }
-        return out;
+        String modId = chapter.modId();
+        return new ChapterWriter.Knowledge()
+        {
+            @Override
+            public List<String> guides(String sectionName, List<com.mctutor.quest.Quest> quests)
+            {
+                StringBuilder query = new StringBuilder(chapter.title()).append(' ').append(sectionName);
+                quests.stream().limit(8).forEach(q -> query.append(' ').append(q.title()));
+                List<String> out = new ArrayList<>();
+                for (GuideSection section : ModGuides.library().search(query.toString(), GUIDE_PASSAGES, mod -> mod.equals(modId)))
+                {
+                    out.add(section.render(GUIDE_CHARS) + (section.sources().isEmpty() ? "" : " (source: " + section.sources().get(0) + ")"));
+                }
+                return out;
+            }
+
+            @Override
+            public String facts(String targetId)
+            {
+                return facts.getOrDefault(targetId, "");
+            }
+        };
     }
 
     private static String complete(DeepSeekClient client, String system, List<String> turns) throws Exception

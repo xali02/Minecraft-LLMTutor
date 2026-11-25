@@ -35,14 +35,28 @@ public final class SkeletonBuilder
     private final KnowledgeIndex index;
     private final Map<String, PackInputs.ModInfo> mods = new LinkedHashMap<>();
 
+    private final GuideHowTo.Search guides;
+
     public SkeletonBuilder(PackInputs inputs)
     {
+        this(inputs, GuideHowTo.Search.NONE);
+    }
+
+    /** @param guides mod guide search; each quest gets a how-to sentence from the passage that names it */
+    public SkeletonBuilder(PackInputs inputs, GuideHowTo.Search guides)
+    {
         this.inputs = inputs;
+        this.guides = guides;
         this.stats = new RecipeStats(inputs.recipes(), inputs.tags());
         KnowledgeManifest manifest = new KnowledgeManifest(KnowledgeManifest.SCHEMA_VERSION, "quest-build", "", "1.20.1",
                 inputs.recipes().size(), inputs.tags().size(), 0, List.of());
         this.index = KnowledgeIndex.fromPack(new KnowledgePack(manifest, inputs.recipes(), inputs.tags(), List.of()));
         inputs.mods().forEach(m -> mods.put(m.id(), m));
+    }
+
+    public GuideHowTo.Search guides()
+    {
+        return guides;
     }
 
     public PackInputs inputs()
@@ -193,8 +207,8 @@ public final class SkeletonBuilder
             {
                 continue;
             }
-            quests.add(new Quest(id, c.title(), c.detail(), c.icon(), c.kind(), QuestTarget.of(c.target()),
-                    reduced.getOrDefault(id, List.of()), c.sources()));
+            quests.add(GuideHowTo.apply(guides, modId, new Quest(id, c.title(), c.detail(), c.icon(), c.kind(),
+                    QuestTarget.of(c.target()), reduced.getOrDefault(id, List.of()), c.sources())));
         }
         return quests;
     }

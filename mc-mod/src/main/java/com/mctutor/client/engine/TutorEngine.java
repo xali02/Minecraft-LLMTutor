@@ -21,6 +21,9 @@ public final class TutorEngine
     private static final Logger LOGGER = LogUtils.getLogger();
     /** Guide passages sent with every question before the model asks for more. */
     private static final int GUIDE_EVIDENCE = 3;
+    /** Knowledge-base documents sent with every question, and returned per tool search. */
+    private static final int GAME_FACTS = 3;
+    private static final int GAME_FACTS_PER_SEARCH = 5;
 
     private TutorEngine()
     {
@@ -57,6 +60,26 @@ public final class TutorEngine
             for (var section : ModGuides.search(question, GUIDE_EVIDENCE))
             {
                 evidence.add(new com.mctutor.client.engine.PromptEvidence("guide:" + section.modId(), section.render(700)));
+            }
+        }
+        // Registry and recipe facts for every installed mod, guide or not.
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level != null)
+        {
+            try
+            {
+                var index = com.mctutor.knowledge.ModKnowledgeBase.snapshot(mc.level);
+                extra.add(new com.mctutor.client.engine.tool.GameKnowledgeTool(q -> index.search(q, GAME_FACTS_PER_SEARCH)
+                        .stream().map(h -> new com.mctutor.client.engine.tool.GameKnowledgeTool.Hit(h.doc().id(), h.doc().text()))
+                        .toList()));
+                for (var hit : index.search(question, GAME_FACTS))
+                {
+                    evidence.add(new com.mctutor.client.engine.PromptEvidence("game:" + hit.doc().id(), hit.doc().text()));
+                }
+            }
+            catch (RuntimeException error)
+            {
+                LOGGER.warn("Answering without the game knowledge base", error);
             }
         }
         AnswerService answerService = new AnswerService(

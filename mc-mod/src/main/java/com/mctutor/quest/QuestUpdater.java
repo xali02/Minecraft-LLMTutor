@@ -110,7 +110,9 @@ public final class QuestUpdater
         }
         List<Chapter> placed = MapLayout.place(new ArrayList<>(chapters.values()), edges,
                 SkeletonBuilder.savedPositions(previous));
-        QuestGraph graph = new QuestGraph(fingerprint, generatedAt, versions, placed, edges);
+        List<QuestLink> links = CrossLinks.compute(placed, builder);
+        QuestGraph graph = new QuestGraph(fingerprint, generatedAt, versions, placed,
+                ModEdges.withQuestLinks(edges, links, placed), links);
         return new Update(graph, rebuilt, removed, false);
     }
 
@@ -130,6 +132,8 @@ public final class QuestUpdater
         List<ModEdge> edges = new ArrayList<>(current.modEdges().stream().filter(e -> !e.touches(modId)).toList());
         ModEdges.compute(builder.inputs(), present).stream().filter(e -> e.touches(modId)).forEach(edges::add);
         List<Chapter> placed = MapLayout.place(chapters, edges, SkeletonBuilder.savedPositions(current));
-        return new QuestGraph(current.fingerprint(), generatedAt, current.mods(), placed, edges);
+        List<QuestLink> links = CrossLinks.compute(placed, builder);
+        return new QuestGraph(current.fingerprint(), generatedAt, current.mods(), placed,
+                ModEdges.withQuestLinks(edges, links, placed), links);
     }
 }

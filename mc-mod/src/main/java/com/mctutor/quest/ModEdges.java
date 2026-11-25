@@ -116,6 +116,43 @@ public final class ModEdges
         return kept;
     }
 
+    /**
+     * The pack map's edges with the quest links folded in: each pair of chapters joined by quest
+     * links gets a {@link ModEdge.Kind#REQUIRES} edge weighted by the number of links and naming
+     * the items, replacing a weaker shared-materials or recipe-count edge of the same pair. A
+     * declared dependency keeps its kind but takes the concrete reason.
+     */
+    public static List<ModEdge> withQuestLinks(List<ModEdge> edges, List<QuestLink> links, List<Chapter> chapters)
+    {
+        Map<String, String> names = new HashMap<>();
+        chapters.forEach(c -> names.put(c.modId(), c.title()));
+        Map<String, ModEdge> best = new LinkedHashMap<>();
+        edges.forEach(e -> offer(best, e));
+        Map<String, List<QuestLink>> pairs = CrossLinks.byPair(links);
+        int max = pairs.values().stream().mapToInt(List::size).max().orElse(1);
+        for (Map.Entry<String, List<QuestLink>> pair : pairs.entrySet())
+        {
+            String[] ends = pair.getKey().split(">");
+            List<QuestLink> list = pair.getValue();
+            String items = String.join(", ", list.stream().map(l -> l.reason().replaceFirst("^uses ", "").replaceFirst(" from .*$", ""))
+                    .distinct().limit(3).toList());
+            String reason = names.getOrDefault(ends[0], ends[0]) + ": " + list.size() + " quest" + (list.size() == 1 ? "" : "s")
+                    + " use " + names.getOrDefault(ends[1], ends[1]) + "'s " + items;
+            String key = ends[0].compareTo(ends[1]) < 0 ? ends[0] + "|" + ends[1] : ends[1] + "|" + ends[0];
+            ModEdge current = best.get(key);
+            double weight = Math.max(0.2, list.size() / (double) max);
+            if (current != null && current.kind() == ModEdge.Kind.ADDON_OF)
+            {
+                best.put(key, new ModEdge(current.from(), current.to(), current.kind(), current.weight(), reason));
+            }
+            else
+            {
+                best.put(key, new ModEdge(ends[0], ends[1], ModEdge.Kind.REQUIRES, weight, reason));
+            }
+        }
+        return new ArrayList<>(best.values());
+    }
+
     /** Keeps one edge per unordered pair: the strongest kind, then the higher weight. */
     private static void offer(Map<String, ModEdge> best, ModEdge edge)
     {

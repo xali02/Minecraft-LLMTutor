@@ -28,6 +28,7 @@ public final class SkeletonBuilder
     static final int CHAIN_DEPTH = 4;
     static final int CHAIN_RECIPES = 48;
     static final int CHAIN_PER_ITEM = 2;
+    static final int NAMED_TAG_SIZE = 2;
 
     private final PackInputs inputs;
     private final RecipeStats stats;
@@ -93,9 +94,10 @@ public final class SkeletonBuilder
         }
         Set<String> withChapter = new HashSet<>();
         chapters.forEach(c -> withChapter.add(c.modId()));
-        List<ModEdge> edges = ModEdges.compute(inputs, withChapter);
+        List<QuestLink> links = CrossLinks.compute(chapters, this);
+        List<ModEdge> edges = ModEdges.withQuestLinks(ModEdges.compute(inputs, withChapter), links, chapters);
         return new QuestGraph(fingerprint, generatedAt, modVersions(), MapLayout.place(chapters, edges,
-                savedPositions(previous)), edges);
+                savedPositions(previous)), edges, links);
     }
 
     public Map<String, String> modVersions()
@@ -197,8 +199,60 @@ public final class SkeletonBuilder
         return quests;
     }
 
-    /** Items and tag members used anywhere in the recipe chain that makes {@code itemId}, itself excluded. */
+    private final Map<String, Set<String>> chains = new HashMap<>();
+
+    /** Recipes that take {@code itemId}, directly or through a tag. */
+    int uses(String itemId)
+    {
+        return stats.globalUses(itemId);
+    }
+
+    /** Items so many recipes take (ingots, sticks) that they say nothing about one quest. */
+    boolean ubiquitous(String itemId)
+    {
+        int uses = stats.globalUses(itemId);
+        return uses >= CrossLinks.UBIQUITOUS_MIN_USES && uses > CrossLinks.UBIQUITOUS_SHARE * stats.totalRecipes;
+    }
+
+    /** Items and tag members used anywhere in the recipe chain that makes {@code itemId}, itself excluded; cached. */
     Set<String> chainItems(String itemId)
+    {
+        return chains.computeIfAbsent(itemId, this::walkChain);
+    }
+
+    private final Map<String, Set<String>> namedChains = new HashMap<>();
+
+    /**
+     * Items a recipe chain asks for by name: direct item ingredients, and the members of a tag
+     * with at most {@link #NAMED_TAG_SIZE} members (a tag of one specific material). A wide tag
+     * like logs or planks is satisfied by any member, so it says nothing about a particular mod.
+     */
+    Set<String> namedChainItems(String itemId)
+    {
+        return namedChains.computeIfAbsent(itemId, id ->
+        {
+            RecipeChain chain = index.recipeChain(id, CHAIN_DEPTH, CHAIN_RECIPES, CHAIN_PER_ITEM);
+            Set<String> out = new LinkedHashSet<>();
+            for (RecipeRecord recipe : chain.recipes())
+            {
+                for (IngredientRef ingredient : recipe.ingredients())
+                {
+                    if (ingredient.isItem())
+                    {
+                        out.add(ingredient.id());
+                    }
+                    else if (stats.tagMembers(ingredient.id()).size() <= NAMED_TAG_SIZE)
+                    {
+                        out.addAll(stats.tagMembers(ingredient.id()));
+                    }
+                }
+            }
+            out.remove(id);
+            return out;
+        });
+    }
+
+    private Set<String> walkChain(String itemId)
     {
         RecipeChain chain = index.recipeChain(itemId, CHAIN_DEPTH, CHAIN_RECIPES, CHAIN_PER_ITEM);
         Set<String> out = new LinkedHashSet<>();

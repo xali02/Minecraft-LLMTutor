@@ -35,10 +35,19 @@ public final class Sections
         Map<String, PackInputs.AdvancementInfo> advancements = new HashMap<>();
         inputs.advancements().forEach(a -> advancements.put(a.id(), a));
         Map<String, List<String>> groups = new LinkedHashMap<>();
+        List<Quest> advancementQuests = new ArrayList<>();
         for (Quest quest : quests)
         {
-            groups.computeIfAbsent(groupOf(quest, advancements, stats), k -> new ArrayList<>()).add(quest.id());
+            if (quest.kind() == QuestKind.ADVANCEMENT)
+            {
+                advancementQuests.add(quest);
+            }
+            else
+            {
+                groups.computeIfAbsent(groupOf(quest, advancements, stats), k -> new ArrayList<>()).add(quest.id());
+            }
         }
+        groups.putAll(advancementGroups(advancementQuests, advancements));
         List<String> more = new ArrayList<>();
         Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
         List<Chapter.Section> out = new ArrayList<>();
@@ -66,6 +75,60 @@ public final class Sections
                     : Chapter.MORE, slice));
         }
         return out;
+    }
+
+    /**
+     * Advancement quests by branch: the ancestor just below the root names the group. A group
+     * larger than {@link #SECTION_MAX} is split again one level deeper, so a mod whose whole tree
+     * hangs off one advancement still gets one section per sub-branch.
+     */
+    static Map<String, List<String>> advancementGroups(List<Quest> quests, Map<String, PackInputs.AdvancementInfo> advancements)
+    {
+        Map<String, List<String>> paths = new HashMap<>();
+        for (Quest quest : quests)
+        {
+            List<String> path = new ArrayList<>();
+            PackInputs.AdvancementInfo at = advancements.get(quest.target().id());
+            for (int guard = 0; at != null && guard < 64; guard++)
+            {
+                path.add(0, at.id());
+                at = at.parent() == null ? null : advancements.get(at.parent());
+            }
+            paths.put(quest.id(), path);
+        }
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        split(quests.stream().map(Quest::id).toList(), 1, paths, advancements, out, "Getting started");
+        return out;
+    }
+
+    private static void split(List<String> ids, int level, Map<String, List<String>> paths,
+                              Map<String, PackInputs.AdvancementInfo> advancements, Map<String, List<String>> out, String here)
+    {
+        Map<String, List<String>> byNode = new LinkedHashMap<>();
+        for (String id : ids)
+        {
+            List<String> path = paths.get(id);
+            String key = path.size() > level ? path.get(level) : "";
+            byNode.computeIfAbsent(key, k -> new ArrayList<>()).add(id);
+        }
+        for (Map.Entry<String, List<String>> entry : byNode.entrySet())
+        {
+            String name = entry.getKey().isEmpty() ? here : titleOf(entry.getKey(), advancements);
+            if (!entry.getKey().isEmpty() && entry.getValue().size() > SECTION_MAX && level < 12)
+            {
+                split(entry.getValue(), level + 1, paths, advancements, out, name);
+            }
+            else
+            {
+                out.computeIfAbsent(name, k -> new ArrayList<>()).addAll(entry.getValue());
+            }
+        }
+    }
+
+    private static String titleOf(String id, Map<String, PackInputs.AdvancementInfo> advancements)
+    {
+        PackInputs.AdvancementInfo info = advancements.get(id);
+        return info == null || info.title() == null ? MilestoneRanker.titleCase(PackInputs.path(id)) : info.title();
     }
 
     static String groupOf(Quest quest, Map<String, PackInputs.AdvancementInfo> advancements, RecipeStats stats)

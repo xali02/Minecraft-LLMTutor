@@ -53,16 +53,23 @@ public final class QuestGameTests
                     .map(m -> new ModEntry(m.id(), m.version())).toList());
             graph = new SkeletonBuilder(inputs).build(fingerprint, "gametest", null);
             StringBuilder summary = new StringBuilder("Quest graph: " + graph.chapters().size() + " chapters, "
-                    + graph.questCount() + " quests, " + graph.modEdges().size() + " edges");
+                    + graph.questCount() + " quests, " + graph.modEdges().size() + " edges, " + graph.questLinks().size()
+                + " quest links");
             for (Chapter chapter : graph.chapters())
             {
                 summary.append("\n  ").append(chapter.modId()).append(" @").append(chapter.position()).append(": ")
-                        .append(chapter.quests().stream().map(q -> q.target().id()).toList());
+                        .append(chapter.quests().size()).append(" quests, sections ")
+                        .append(chapter.views().stream().map(v -> v.name() + "(" + v.quests().size() + ")").toList());
             }
             for (ModEdge edge : graph.modEdges())
             {
                 summary.append("\n  edge ").append(edge.kind()).append(' ').append(edge.from()).append(" -> ")
                         .append(edge.to()).append(String.format(" %.2f ", edge.weight())).append(edge.reason());
+            }
+            for (com.mctutor.quest.QuestLink link : graph.questLinks())
+            {
+                summary.append("\n  link ").append(link.quest()).append(" <- ").append(link.needs()).append(": ")
+                        .append(link.reason());
             }
             LOGGER.info(summary.toString());
         }
@@ -134,6 +141,54 @@ public final class QuestGameTests
                     chapter.modId() + " changed although its mod did not");
         }
         helper.assertTrue(update.graph().chapter(changed).isPresent(), changed + " was not added");
+        helper.succeed();
+    }
+
+    @GameTest(template = KnowledgeGameTests.FLOOR, batch = "quests")
+    public static void questLinksResolveAndStaySparse(GameTestHelper helper)
+    {
+        QuestGraph built = graph(helper);
+        Map<String, Integer> perQuest = new HashMap<>();
+        Map<String, Integer> perPair = new HashMap<>();
+        Map<String, Integer> perChapter = new HashMap<>();
+        for (com.mctutor.quest.QuestLink link : built.questLinks())
+        {
+            helper.assertTrue(built.quest(link.quest()).isPresent(), "unknown link quest " + link);
+            helper.assertTrue(built.quest(link.needs()).isPresent(), "unknown link target " + link);
+            String from = com.mctutor.quest.QuestLink.modOf(link.quest());
+            String to = com.mctutor.quest.QuestLink.modOf(link.needs());
+            helper.assertTrue(!from.equals(to), "link inside one mod " + link);
+            perQuest.merge(link.quest(), 1, Integer::sum);
+            perPair.merge(from + ">" + to, 1, Integer::sum);
+            perChapter.merge(from, 1, Integer::sum);
+        }
+        helper.assertTrue(perQuest.values().stream().allMatch(n -> n <= com.mctutor.quest.CrossLinks.MAX_PER_QUEST),
+                "too many links into one quest: " + perQuest);
+        helper.assertTrue(perPair.values().stream().allMatch(n -> n <= com.mctutor.quest.CrossLinks.MAX_PER_PAIR),
+                "too many links between two chapters: " + perPair);
+        for (Map.Entry<String, Integer> e : perChapter.entrySet())
+        {
+            int quests = built.chapter(e.getKey()).orElseThrow().quests().size();
+            helper.assertTrue(e.getValue() <= com.mctutor.quest.CrossLinks.maxPerChapter(quests),
+                    e.getKey() + " has " + e.getValue() + " links for " + quests + " quests");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = KnowledgeGameTests.FLOOR, batch = "quests")
+    public static void bigModsGetMoreQuestsInSections(GameTestHelper helper)
+    {
+        QuestGraph built = graph(helper);
+        for (Chapter chapter : built.chapters())
+        {
+            for (Chapter.Section section : chapter.views())
+            {
+                helper.assertTrue(section.quests().size() <= com.mctutor.quest.Sections.SECTION_MAX,
+                        chapter.modId() + " section " + section.name() + " has " + section.quests().size() + " quests");
+            }
+        }
+        built.chapter("create").ifPresent(create -> helper.assertTrue(create.quests().size() > 16,
+                "Create has only " + create.quests().size() + " quests"));
         helper.succeed();
     }
 }

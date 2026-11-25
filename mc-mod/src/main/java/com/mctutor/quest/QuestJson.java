@@ -59,7 +59,15 @@ public final class QuestJson
                 edges.add(e);
             }
         }
-        return new QuestGraph(graph.fingerprint(), graph.generatedAt(), graph.mods(), chapters, edges);
+        List<QuestLink> links = new ArrayList<>();
+        for (QuestLink l : graph.questLinks())
+        {
+            if (l != null && l.quest() != null && l.needs() != null)
+            {
+                links.add(new QuestLink(l.quest(), l.needs(), l.reason()));
+            }
+        }
+        return new QuestGraph(graph.fingerprint(), graph.generatedAt(), graph.mods(), chapters, edges, links);
     }
 
     /** Writes through a temporary file so a crash never leaves half a file behind. */

@@ -141,7 +141,8 @@ public final class TutorialText
             // Say where a machine-made part comes from: "any Copper Plates (made in a Mechanical Press)".
             List<String> members = ingredient.isItem() ? List.of(ingredient.id()) : builder.stats().tagMembers(ingredient.id());
             List<String> made = members.isEmpty() ? List.of() : builder.stationsFor(members.get(0));
-            if (!made.isEmpty() && members.stream().allMatch(m -> !builder.stationsFor(m).isEmpty()))
+            if (!made.isEmpty() && members.stream().allMatch(m -> !builder.stationsFor(m).isEmpty()
+                    && PackInputs.namespace(m).equals(PackInputs.namespace(itemId))))
             {
                 part = part + " (made in a " + list(made.stream().map(this::name).toList()) + ")";
             }

@@ -197,8 +197,8 @@ public final class SkeletonBuilder
      * A chapter that follows the mod's tutorial: its steps are the item quests (opening with the
      * tutorial's note), joined by the mod's dimensions, bosses and advancements as the skeleton
      * picks them. Prerequisites come from recipes and stations as for any chapter; a step that
-     * still has none follows the step before it. Each stage is a section, with the stage's prose
-     * as its intro; other quests join the section of their first prerequisite.
+     * still has none follows the step before it in its stage. Each stage is a section, with the stage's prose
+     * as its intro; other quests join the section of their latest prerequisite.
      */
     Chapter tutorialChapter(String modId, Tutorial tutorial)
     {
@@ -251,11 +251,15 @@ public final class SkeletonBuilder
                 notes.put(c.questId(modId), stepNotes.get(item));
             }
         }
-        List<Quest> linked = link(modId, withMachines, notes);
+        List<Quest> linked = link(modId, withMachines, notes, new HashSet<>(stepQuest.values()));
         // A step with no prerequisite follows the step before it, so the tutorial reads as one line.
         Map<String, List<String>> deps = new LinkedHashMap<>();
         linked.forEach(q -> deps.put(q.id(), new ArrayList<>(q.prerequisites())));
+        // Within a stage, a step whose needs all lie in earlier stages (or that needs nothing) follows
+        // the stage's step before it: the tutorial's own order, so a stage reads as a path rather than
+        // a list. The first step of a stage that needs nothing starts its page.
         String previous = null;
+        int previousStage = -1;
         for (String item : stepNotes.keySet())
         {
             String quest = stepQuest.get(item);
@@ -263,11 +267,14 @@ public final class SkeletonBuilder
             {
                 continue;
             }
-            if (deps.get(quest).isEmpty() && previous != null)
+            int stage = itemStage.get(item);
+            boolean needsThisStage = deps.get(quest).stream().anyMatch(d -> stageOf.getOrDefault(d, -1) == stage);
+            if (previous != null && stage == previousStage && !needsThisStage)
             {
                 deps.get(quest).add(previous);
             }
             previous = quest;
+            previousStage = stage;
         }
         Map<String, List<String>> reduced = PrerequisiteGraph.reduce(deps);
         List<Quest> relinked = linked.stream().map(q -> q.withPrerequisites(reduced.getOrDefault(q.id(), List.of()))).toList();
@@ -337,12 +344,19 @@ public final class SkeletonBuilder
      */
     public List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked)
     {
-        return link(modId, picked, Map.of());
+        return link(modId, picked, Map.of(), null);
     }
 
-    /** As {@link #link(String, List)}, with lead lines (tutorial notes) for some quests. */
-    List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked, Map<String, String> notes)
+    /**
+     * As {@link #link(String, List)}, with lead lines (tutorial notes) for some quests. With
+     * {@code steps} (the quests of a tutorial's steps; null outside a tutorial), an advancement that
+     * is a step does not follow its ancestor in the advancement tree but the tutorial's order,
+     * because a mod's advancement tree is often one long display chain rather than an order of
+     * needs; other advancements still follow their branch.
+     */
+    List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked, Map<String, String> notes, Set<String> steps)
     {
+        boolean tutorial = steps != null;
         Map<String, String> providers = new LinkedHashMap<>();
         Map<String, String> advancementQuest = new LinkedHashMap<>();
         for (MilestoneRanker.Candidate c : picked)
@@ -381,17 +395,30 @@ public final class SkeletonBuilder
             {
                 item = c.target();
             }
-            else if (c.kind() == QuestKind.ADVANCEMENT)
+            String treeParent = null;
+            if (c.kind() == QuestKind.ADVANCEMENT)
             {
                 String at = parents.get(c.target());
                 for (int guard = 0; at != null && guard < 32; guard++)
                 {
                     if (advancementQuest.containsKey(at))
                     {
-                        deps.add(advancementQuest.get(at));
+                        treeParent = advancementQuest.get(at);
                         break;
                     }
                     at = parents.get(at);
+                }
+                // In a tutorial chapter a step follows the tutorial, not the advancement tree.
+                if (treeParent != null && !(tutorial && steps.contains(self)))
+                {
+                    deps.add(treeParent);
+                }
+                // An advancement that shows another quest's item comes after that quest.
+                String shown = c.icon() == null ? null : providers.get(c.icon());
+                if (shown != null && !shown.equals(self) && !(advancementOf.containsKey(shown)
+                        && descends(advancementOf.get(shown), c.target(), parents)))
+                {
+                    deps.add(shown);
                 }
                 // The root starts the chapter: its icon is a logo, not something it asks for.
                 if (parents.get(c.target()) != null && c.icon() != null && self.equals(providers.get(c.icon())))
@@ -448,21 +475,54 @@ public final class SkeletonBuilder
     }
 
     /**
-     * The stations needed to make {@code itemId}: its own, and those of every part of its recipe
-     * chain that only a machine makes (a copper valve handle needs a copper sheet, which only the
-     * mechanical press makes). Cached with the chain.
+     * The stations needed to make {@code itemId}: its own, and those of every part it cannot do
+     * without that only a machine makes (a copper valve handle needs a copper sheet, which only
+     * the mechanical press makes). Parts are followed through the item's main recipe (a crafting
+     * one when there is one): item ingredients, and tags whose every member needs a machine. An
+     * optional alternative (a nugget that a fan could also wash out of ore) never counts, and only the
+     * mod's own parts are followed. Cached.
      */
     public Set<String> chainStations(String itemId)
     {
-        return chainStations.computeIfAbsent(itemId, id ->
+        Set<String> cached = chainStations.get(itemId);
+        if (cached != null)
         {
-            Set<String> out = new LinkedHashSet<>(stationsFor(id));
-            for (String part : chainItems(id))
+            return cached;
+        }
+        Set<String> out = new LinkedHashSet<>(stationsFor(itemId));
+        requiredStations(itemId, out, new HashSet<>(Set.of(itemId)), 0);
+        out.remove(itemId);
+        chainStations.put(itemId, out);
+        return out;
+    }
+
+    private void requiredStations(String itemId, Set<String> out, Set<String> seen, int depth)
+    {
+        List<RecipeRecord> recipes = stats.producing(itemId);
+        if (recipes.isEmpty() || depth >= CHAIN_DEPTH)
+        {
+            return;
+        }
+        RecipeRecord main = recipes.stream().filter(r -> r.type().equals("minecraft:crafting")).findFirst().orElse(recipes.get(0));
+        String mod = PackInputs.namespace(itemId);
+        for (IngredientRef ingredient : main.ingredients())
+        {
+            List<String> members = ingredient.isItem() ? List.of(ingredient.id()) : stats.tagMembers(ingredient.id());
+            // Only the mod's own parts: vanilla and other mods' items are found or mined in the
+            // world (nether quartz) even when a recipe could also make them.
+            if (members.isEmpty() || members.stream().anyMatch(m -> !PackInputs.namespace(m).equals(mod)))
             {
-                stationsFor(part).stream().filter(s -> !s.equals(id)).forEach(out::add);
+                continue;
             }
-            return out;
-        });
+            if (members.stream().allMatch(m -> !stationsFor(m).isEmpty()))
+            {
+                out.addAll(stationsFor(members.get(0)));
+            }
+            else if (ingredient.isItem() && seen.add(ingredient.id()))
+            {
+                requiredStations(ingredient.id(), out, seen, depth + 1);
+            }
+        }
     }
 
     private final Map<String, Set<String>> chainStations = new HashMap<>();

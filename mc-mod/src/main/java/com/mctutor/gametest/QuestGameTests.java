@@ -258,12 +258,29 @@ public final class QuestGameTests
                     {
                         continue;
                     }
-                    for (String station : builder.stationsFor(q.target().id()))
+                    // Its own station and those of machine-made parts (a valve handle's copper sheet).
+                    for (String station : builder.chainStations(q.target().id()))
                     {
                         String needed = provider.get(station);
-                        check(failures, needed == null || ancestors(chapter, q.id()).contains(needed),
-                                q.id() + " is made in " + station + " but does not come after " + needed);
+                        check(failures, needed == null || needed.equals(q.id()) || ancestors(chapter, q.id()).contains(needed),
+                                q.id() + " needs something made in " + station + " but does not come after " + needed + " (stations " + builder.chainStations(q.target().id()) + ")");
                     }
+                }
+                com.mctutor.knowledge.guide.Tutorial tutorial = LivePackInputs.tutorials().of(chapter.modId());
+                if (chapter.modId().equals("create"))
+                {
+                    check(failures, tutorial != null, "create has no tutorial");
+                    Set<String> steps = new java.util.HashSet<>();
+                    if (tutorial != null)
+                    {
+                        tutorial.steps().forEach(s -> steps.add(s.item()));
+                    }
+                    chapter.quests().stream().filter(q -> q.kind().targetsItem())
+                            .forEach(q -> check(failures, steps.contains(q.target().id()), "create item quest " + q.id() + " is not a tutorial step"));
+                    chapter.quest(Quest.idFor("create", com.mctutor.quest.QuestKind.OBTAIN_ITEM, "create:copper_valve_handle"))
+                            .ifPresent(valve -> check(failures, ancestors(chapter, valve.id())
+                                    .contains(provider.get("create:mechanical_press")), "copper valve handle does not come after the mechanical press: "
+                                    + valve.prerequisites()));
                 }
                 check(failures, isolated * 10 <= chapter.quests().size(), chapter.modId() + " has " + isolated
                         + " of " + chapter.quests().size() + " quests with no prerequisite and no follower");
@@ -283,6 +300,29 @@ public final class QuestGameTests
         }
         LOGGER.info(report.toString());
         helper.assertTrue(failures.isEmpty(), failures.size() + " problems: " + String.join("; ", failures.stream().limit(12).toList()));
+        helper.succeed();
+    }
+
+    /** Every step of every loaded tutorial names a registered item. */
+    @GameTest(template = KnowledgeGameTests.FLOOR, batch = "quests")
+    public static void tutorialStepsAreRegisteredItems(GameTestHelper helper)
+    {
+        graph(helper);
+        Set<String> items = new java.util.HashSet<>();
+        inputs.items().forEach(i -> items.add(i.id()));
+        List<String> unknown = new ArrayList<>();
+        Map<String, com.mctutor.knowledge.guide.Tutorial> tutorials = com.mctutor.knowledge.guide.ModGuides.library().tutorials();
+        for (com.mctutor.knowledge.guide.Tutorial tutorial : tutorials.values())
+        {
+            if (inputs.mods().stream().anyMatch(m -> m.id().equals(tutorial.modId())))
+            {
+                tutorial.steps().stream().filter(s -> !items.contains(s.item())).forEach(s -> unknown.add(s.item()));
+            }
+        }
+        LOGGER.info("Tutorials: {}", tutorials.values().stream().map(t -> t.modId() + " " + t.stages().size() + " stages, "
+                + t.steps().size() + " steps").toList());
+        helper.assertTrue(tutorials.containsKey("create") && tutorials.containsKey("farmersdelight"), "missing tutorials: " + tutorials.keySet());
+        helper.assertTrue(unknown.isEmpty(), "tutorial steps that are not items: " + unknown);
         helper.succeed();
     }
 

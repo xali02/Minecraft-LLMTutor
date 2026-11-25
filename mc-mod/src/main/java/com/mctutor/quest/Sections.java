@@ -107,7 +107,7 @@ public final class Sections
     /**
      * Sections of a tutorial chapter: one per stage, in the tutorial's order, holding the quests
      * of its steps ({@code stageOf}: quest id to stage index) and the stage's prose as intro.
-     * Every other quest joins the section of its first prerequisite that has one (quests are
+     * Every other quest joins the section of its latest prerequisite (quests are
      * visited shallowest first), else the first stage. Then {@link #flowForward} keeps stages in
      * order where their prerequisites allow and cuts those above {@link #SECTION_MAX}.
      */
@@ -122,8 +122,9 @@ public final class Sections
         {
             if (!sectionOf.containsKey(quest.id()))
             {
+                // After everything it needs: the stage of its latest prerequisite.
                 sectionOf.put(quest.id(), quest.prerequisites().stream().map(sectionOf::get).filter(java.util.Objects::nonNull)
-                        .findFirst().orElse(0));
+                        .max(Integer::compare).orElse(0));
             }
         }
         List<Chapter.Section> out = new ArrayList<>();

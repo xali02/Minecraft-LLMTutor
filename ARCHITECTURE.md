@@ -24,6 +24,7 @@ advancement tree is read from the integrated server.
 
 `QuestGraph { fingerprint, generatedAt, mods, chapters[], modEdges[], questLinks[] }`;
 `Chapter { modId, title, summary, icon, position, quests[], author, sections[] }`;
+`Section { name, quests[], intro }`;
 `Quest { id, title, description, icon, kind, target, prerequisites[], sources[] }`;
 `ModEdge { from, to, kind, weight, reason }`;
 `QuestLink { quest, needs, reason }`. A quest id is
@@ -50,28 +51,50 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   and plates that every mod uses sink; machines (blocks with a block entity)
   and end products built from crafted parts get a bonus. Stonecutter and shape
   variants (stairs, slabs, walls...) and recolouring recipes do not count, and
-  colour variants fold together. An item with a score of at least 1 qualifies;
+  colour and wood variants (an oak and a birch cabinet) fold together. An item
+  with a score of at least 1 qualifies;
 - sizes the chapter by rule, with no fixed cap: every dimension, boss and
   task or goal advancement of the mod, the square root of its number of
   challenge advancements, and `ceil(2.5 * sqrt(q))` of its `q` qualifying
   items (9 give 8, 100 give 25, 400 give 50), with at most `2 + n / 15` of the
   `n` picked items sharing a first or last word. A chapter with fewer than 8
   quests is topped up with lower-scored items. An item an advancement already
-  shows is left out;
-- links prerequisites: quest B needs quest A when A's item is in B's
-  `RecipeChain`, and an advancement needs its nearest picked ancestor.
-  `PrerequisiteGraph` breaks cycles and removes links implied by others
-  (transitive reduction);
+  shows is left out. The station of a picked item (below) is added when no
+  picked quest provides it;
+- finds each recipe type's station (`Stations`): the block that runs it, from
+  `resources/quest/stations.txt` (vanilla furnaces, Create, Farmer's Delight,
+  Botania, Tinkers' Construct), else an item of the type's mod whose id
+  contains the type's stem (milling finds the millstone), machines first;
+- links prerequisites: every quest provides an item (an item quest its
+  target; an advancement the item it shows, when that is the mod's own and not
+  used by every mod). Quest B needs the providers of the items in its
+  `RecipeChain` (for an advancement other than the root, the chain of the item
+  it shows, never one of its own descendants), the provider of the station
+  its item needs (unless the item can also be crafted by hand), and, for an
+  advancement, its nearest picked ancestor. `PrerequisiteGraph` breaks cycles
+  and removes links implied by others (transitive reduction);
 - splits chapters of more than 20 quests into sections (`Sections`):
   advancements by branch of the mod's advancement tree (a branch of more than
-  20 splits again one level deeper), items by the recipe type or machine that
-  makes them ("Crafting", "Pressing", "Gathering" when nothing makes them),
-  dimensions and bosses into "Exploration". Groups of fewer than 3 go to
-  "More"; groups still above 20 are cut in prerequisite order;
-- adds a how-to line (`GuideHowTo`): the best guide passages of the mod are
-  searched by the quest's title and id, and the first passage that names the
-  quest's subject gives up to two sentences around the mention. Its guide and
-  source page join the quest's sources;
+  20 splits again one level deeper), dimensions and bosses into
+  "Exploration"; an item joins the section of its first prerequisite (its
+  station, else a part), so a machine's page also holds what it makes, and an
+  item with no prerequisite groups by the recipe type that makes it
+  ("Crafting", "Gathering" when nothing makes it). Groups of fewer than 3 go to
+  "More" ("Getting started" when it holds the root and comes first). Sections
+  are ordered after the sections they need, a prerequisite still in a later
+  section moves into the earliest section that needs it, and sections above
+  20 are cut in depth order, so no quest needs one of a later section;
+- writes the tutorial text (`TutorialText`): the advancement's own text, a
+  `How:` line (the station and ingredients by name), a `Guide:` line and a
+  `Next:` line (the quests that need this one, or what the item makes, dyed
+  copies left out). The guide line comes from `GuideHowTo`: the best guide
+  passages of the mod are searched by the quest's title and id (for an
+  advancement also the item it shows and the mod's items its text names), and
+  the passage that names the subject best (in its heading, then at the start
+  of a sentence, then anywhere) gives up to two sentences. Its guide and
+  source page join the quest's sources. Each section gets an `intro` from the
+  guide passage that best matches its name and quests (each passage used
+  once), and the chapter summary starts with the guide's overview;
 - links quests of different mods (`CrossLinks`, below);
 - places chapters on the map (`MapLayout`): a mod sits right of the mods it
   builds on; a chapter with a saved position keeps it.
@@ -101,8 +124,9 @@ build and update; recipe chains are cached per build.
 ### Step B: LLM pass
 
 `ChapterWriter` rewrites a chapter one section per model call. Each call gets
-the section's skeleton quests in recipe order, up to 10 other candidates of the
-mod, and two kinds of retrieved knowledge:
+the section's skeleton quests in recipe order (each with its skeleton text, the
+quests it unlocks and the station that makes its item), up to 10 other
+candidates of the mod, and two kinds of retrieved knowledge:
 
 - up to four mod guide passages (BM25 over the notes written from each mod's
   wiki, CurseForge page and mcmod.cn, that mod only), searched by the chapter,
@@ -112,12 +136,14 @@ mod, and two kinds of retrieved knowledge:
   mines it), so mods without a guide still get grounded text.
 
 The model may reorder the quests, drop weak ones (keeping at least 60%) and add
-up to 3, and writes titles and 2 to 3 line descriptions as JSON.
+up to 3, and writes titles and 3 to 5 line descriptions as JSON: why the player
+wants the quest and what it unlocks, how to get it, and a tip from the guide.
 `QuestValidator` checks every target, icon and prerequisite against the
 registries and the world's dimensions and advancements. Unknown ids are
 dropped and listed back for up to two correction rounds; a section that still
 fails keeps its skeleton quests. Prerequisites are resolved across the whole
-chapter and reduced again. `QuestWriter` runs this on a background thread for
+chapter and reduced again, and the sections are put back in prerequisite order
+(`Sections.flowForward`). `QuestWriter` runs this on a background thread for
 every chapter still marked `skeleton`, one mod at a time, saving after each,
 so a large pack is written across sessions while the player plays. The
 knowledge-base facts are read on the main thread before the worker starts.
@@ -155,8 +181,12 @@ done. Links to other mods' quests never lock a quest.
 through them), laid out in columns by prerequisite depth. Quests the section
 needs from other sections, and linked quests of other mods (blue), are drawn
 as faded nodes in a column to the left; clicking one opens its chapter and
-section. The detail panel lists the recommended quests of other mods and the
-quests of other mods that use this one.
+section. With no quest selected, the detail panel shows the section's name and
+intro and the chapter summary. For a quest it shows the description (How,
+Guide and Next lines in their own colours), the recipe, the prerequisites, the
+quests of the chapter it unlocks, the recommended quests of other mods and the
+quests of other mods that use this one. The mouse wheel over the panel scrolls
+it; its buttons stay at the bottom.
 
 ## Mod guides
 

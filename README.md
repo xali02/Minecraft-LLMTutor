@@ -7,14 +7,19 @@ mods and shows it in a quest book:
 - **Pack map**: one node per content mod, with links between mods (one mod's
   recipes use another's items, a declared dependency, or shared material tags).
 - **Mod chapter**: the mod's milestones (key machines, core items,
-  dimensions, bosses, advancements), laid out by what each needs first. The
-  number of quests grows with the mod's content (no fixed limit); a chapter of
-  more than 20 quests is split into sections.
+  dimensions, bosses, advancements), laid out by what each needs first: the
+  parts in its recipe, the machine that makes it (an iron sheet comes after
+  the mechanical press) and the advancement before it. The number of quests
+  grows with the mod's content (no fixed limit); a chapter of more than 20
+  quests is split into sections, and a section never needs a quest of a later
+  one. Each section opens with an intro from the mod guide.
 - **Links between mods**: a quest that uses another mod's milestone item shows
   that quest as recommended first. These links never lock a quest, and they are
   capped so the graph stays readable.
-- **Quest detail**: description with a how-to line from the mod guide, recipe,
-  prerequisites, recommended quests of other mods, sources, a
+- **Quest detail**: a tutorial description (**How:** the machine and
+  ingredients, **Guide:** a passage from the mod guide, **Next:** what the
+  quest unlocks or what the item makes), recipe, prerequisites, the quests it
+  unlocks, recommended quests of other mods, sources, a
   **Show in JEI** button when JEI is installed, and **Ask tutor**, which opens
   chat with an `/aitutor` question about the quest.
 
@@ -46,7 +51,8 @@ guides and the game's own registry and recipe facts. Put the key in
 
 Open the quest book with **K** or the **Q** button above the inventory. Drag to
 pan, scroll to zoom, click a mod to open its chapter and a quest for its
-details. In a long chapter, `<` and `>` page through its sections. Faded
+details; scroll the detail panel with the mouse wheel. In a long chapter, `<`
+and `>` page through its sections. Faded
 nodes on the left are quests the section needs from another section or, in
 blue, from another mod; click one to jump there. **Backspace** returns to the
 pack map. The search box and the
@@ -105,10 +111,14 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout.
 ```powershell
 cd mc-mod
 .\gradlew.bat build              # JUnit tests
-.\gradlew.bat runGameTestServer  # 7 in-world GameTests
+.\gradlew.bat runGameTestServer  # 8 in-world GameTests
 ```
 
 The quest GameTests build the graph from the mods loaded in the test server,
 check that every content mod has a chapter, every quest id and link end
-resolves, the link caps and section size hold, and that a changed mod set
-rebuilds only the changed chapter.
+resolves, the link caps and section size hold, that a changed mod set
+rebuilds only the changed chapter, and that chapters are connected: no quest
+needs one of a later section, and in Create and Farmer's Delight almost every
+quest has a prerequisite or a follower, sections are at least 3 columns deep,
+a machine-made item comes after its machine, every quest with a follower names
+it in its Next line, and at least half carry a guide passage.

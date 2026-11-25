@@ -49,30 +49,119 @@ public final class Sections
         }
         groups.putAll(advancementGroups(advancementQuests, advancements));
         List<String> more = new ArrayList<>();
-        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
         List<Chapter.Section> out = new ArrayList<>();
         for (Map.Entry<String, List<String>> group : groups.entrySet())
         {
-            List<String> ids = new ArrayList<>(group.getValue());
-            if (ids.size() < SECTION_MIN)
+            if (group.getValue().size() < SECTION_MIN)
             {
-                more.addAll(ids);
+                more.addAll(group.getValue());
+            }
+            else
+            {
+                out.add(new Chapter.Section(group.getKey(), group.getValue()));
+            }
+        }
+        if (!more.isEmpty())
+        {
+            out.add(new Chapter.Section(Chapter.MORE, more));
+        }
+        return flowForward(out, quests);
+    }
+
+    /**
+     * Sections in the order a player meets them, with no quest needing one of a later section:
+     * sections are sorted by the shallowest prerequisite depth of their quests (then the mean
+     * depth), a prerequisite found in a later section moves into the earliest section that
+     * needs it, and a section above {@link #SECTION_MAX} is cut in depth order, so its first part
+     * holds what its second part needs. Empty sections are dropped.
+     */
+    public static List<Chapter.Section> flowForward(List<Chapter.Section> sections, List<Quest> quests)
+    {
+        if (sections.isEmpty())
+        {
+            return sections;
+        }
+        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
+        List<Chapter.Section> ordered = new ArrayList<>(sections);
+        ordered.sort(Comparator.comparingDouble((Chapter.Section sec) -> sec.quests().stream()
+                        .mapToInt(id -> depth.getOrDefault(id, 0)).min().orElse(Integer.MAX_VALUE))
+                .thenComparingDouble(sec -> sec.quests().stream().mapToInt(id -> depth.getOrDefault(id, 0)).average().orElse(0)));
+        Map<String, Integer> sectionOf = new HashMap<>();
+        for (int i = 0; i < ordered.size(); i++)
+        {
+            for (String id : ordered.get(i).quests())
+            {
+                sectionOf.putIfAbsent(id, i);
+            }
+        }
+        Map<String, Quest> byId = new HashMap<>();
+        quests.forEach(q -> byId.put(q.id(), q));
+        boolean moved = true;
+        for (int round = 0; moved && round < quests.size() + 1; round++)
+        {
+            moved = false;
+            for (Quest quest : quests)
+            {
+                Integer here = sectionOf.get(quest.id());
+                if (here == null)
+                {
+                    continue;
+                }
+                for (String pre : quest.prerequisites())
+                {
+                    Integer there = sectionOf.get(pre);
+                    if (there != null && there > here)
+                    {
+                        sectionOf.put(pre, here);
+                        moved = true;
+                    }
+                }
+            }
+        }
+        List<Chapter.Section> out = new ArrayList<>();
+        for (int i = 0; i < ordered.size(); i++)
+        {
+            int index = i;
+            List<String> ids = new ArrayList<>(ordered.get(i).quests().stream().filter(id -> sectionOf.get(id) == index).toList());
+            // Quests pulled in from later sections, in chapter order.
+            for (Quest quest : quests)
+            {
+                if (sectionOf.get(quest.id()) != null && sectionOf.get(quest.id()) == index && !ids.contains(quest.id()))
+                {
+                    ids.add(quest.id());
+                }
+            }
+            if (ids.isEmpty())
+            {
                 continue;
             }
             ids.sort(Comparator.comparing(id -> depth.getOrDefault(id, 0)));
+            String name = ordered.get(i).name();
             int parts = (ids.size() + SECTION_MAX - 1) / SECTION_MAX;
             int each = (ids.size() + parts - 1) / parts;
-            for (int p = 0; p < parts; p++)
+            for (int part = 0; part < parts; part++)
             {
-                List<String> slice = ids.subList(p * each, Math.min(ids.size(), (p + 1) * each));
-                out.add(new Chapter.Section(parts == 1 ? group.getKey() : group.getKey() + " " + (p + 1), slice));
+                List<String> slice = ids.subList(part * each, Math.min(ids.size(), (part + 1) * each));
+                out.add(new Chapter.Section(parts == 1 ? name : name + " " + (part + 1), slice));
             }
         }
-        for (int start = 0; start < more.size(); start += SECTION_MAX)
+        return uniqueNames(out);
+    }
+
+    private static List<Chapter.Section> uniqueNames(List<Chapter.Section> sections)
+    {
+        Map<String, Integer> count = new HashMap<>();
+        sections.forEach(s -> count.merge(s.name(), 1, Integer::sum));
+        Map<String, Integer> seen = new HashMap<>();
+        List<Chapter.Section> out = new ArrayList<>();
+        for (Chapter.Section section : sections)
         {
-            List<String> slice = more.subList(start, Math.min(more.size(), start + SECTION_MAX));
-            out.add(new Chapter.Section(more.size() > SECTION_MAX ? Chapter.MORE + " " + (start / SECTION_MAX + 1)
-                    : Chapter.MORE, slice));
+            String name = section.name();
+            if (count.get(name) > 1)
+            {
+                name = name + " " + seen.merge(name, 1, Integer::sum);
+            }
+            out.add(new Chapter.Section(name, section.quests()));
         }
         return out;
     }

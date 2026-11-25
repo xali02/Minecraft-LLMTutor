@@ -257,14 +257,19 @@ public final class MilestoneRanker
         return stats.producing(itemId).stream().limit(2).map(r -> "recipe:" + r.id()).toList();
     }
 
-    /** The item id with colour words removed: red and blue seats are one family. */
+    /** Wood types: an oak and a birch cabinet are one family. */
+    private static final Set<String> WOODS = Set.of("oak", "spruce", "birch", "jungle", "acacia", "darkoak", "mangrove",
+            "cherry", "bamboo", "crimson", "warped");
+
+    /** The item id with colour and wood words removed: red and blue seats, oak and birch cabinets are one family. */
     static String variantKey(String itemId)
     {
-        String path = PackInputs.path(itemId).replace("light_blue", "lightblue").replace("light_gray", "lightgray");
+        String path = PackInputs.path(itemId).replace("light_blue", "lightblue").replace("light_gray", "lightgray")
+                .replace("dark_oak", "darkoak");
         List<String> kept = new ArrayList<>();
         for (String word : path.split("_"))
         {
-            if (!COLORS.contains(word) && !word.equals("lightblue") && !word.equals("lightgray"))
+            if (!COLORS.contains(word) && !WOODS.contains(word) && !word.equals("lightblue") && !word.equals("lightgray"))
             {
                 kept.add(word);
             }

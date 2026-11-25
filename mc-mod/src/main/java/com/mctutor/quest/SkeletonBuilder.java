@@ -36,6 +36,7 @@ public final class SkeletonBuilder
     private final Map<String, PackInputs.ModInfo> mods = new LinkedHashMap<>();
 
     private final GuideHowTo.Search guides;
+    private final Stations stations;
 
     public SkeletonBuilder(PackInputs inputs)
     {
@@ -48,6 +49,7 @@ public final class SkeletonBuilder
         this.inputs = inputs;
         this.guides = guides;
         this.stats = new RecipeStats(inputs.recipes(), inputs.tags());
+        this.stations = new Stations(inputs);
         KnowledgeManifest manifest = new KnowledgeManifest(KnowledgeManifest.SCHEMA_VERSION, "quest-build", "", "1.20.1",
                 inputs.recipes().size(), inputs.tags().size(), 0, List.of());
         this.index = KnowledgeIndex.fromPack(new KnowledgePack(manifest, inputs.recipes(), inputs.tags(), List.of()));
@@ -62,6 +64,30 @@ public final class SkeletonBuilder
     public PackInputs inputs()
     {
         return inputs;
+    }
+
+    public Stations stations()
+    {
+        return stations;
+    }
+
+    RecipeStats stats()
+    {
+        return stats;
+    }
+
+    /**
+     * The stations an item needs: those of its first recipe, unless some recipe makes it on a
+     * crafting table (then the station is optional and no quest waits for it).
+     */
+    public List<String> stationsFor(String itemId)
+    {
+        List<RecipeRecord> recipes = stats.producing(itemId);
+        if (recipes.isEmpty() || recipes.stream().anyMatch(r -> r.type().equals("minecraft:crafting")))
+        {
+            return List.of();
+        }
+        return stations.of(recipes.get(0).type()).stream().filter(s -> !s.equals(itemId)).toList();
     }
 
     /** Mods that get a chapter: not the platform, not a skipped library, and with content of their own. */
@@ -135,7 +161,7 @@ public final class SkeletonBuilder
     public Chapter chapter(String modId)
     {
         List<MilestoneRanker.Candidate> all = candidates(modId);
-        List<MilestoneRanker.Candidate> picked = MilestoneRanker.select(all);
+        List<MilestoneRanker.Candidate> picked = withStations(MilestoneRanker.select(all), all);
         List<Quest> quests = link(modId, picked);
         PackInputs.ModInfo mod = mods.get(modId);
         String name = mod == null ? modId : mod.name();
@@ -146,22 +172,66 @@ public final class SkeletonBuilder
     }
 
     /**
-     * Quests for the picked candidates with prerequisites: quest B depends on quest A when A's
-     * item is in B's recipe chain, and an advancement depends on its nearest picked ancestor.
+     * {@code picked} plus the candidates for stations its items need that no picked quest provides
+     * yet (an advancement provides the item it shows), so "press a sheet" has a press quest before it.
+     */
+    List<MilestoneRanker.Candidate> withStations(List<MilestoneRanker.Candidate> picked, List<MilestoneRanker.Candidate> all)
+    {
+        List<MilestoneRanker.Candidate> out = new ArrayList<>(picked);
+        Set<String> provided = new HashSet<>();
+        picked.forEach(c -> provided.add(c.kind().targetsItem() ? c.target() : String.valueOf(c.icon())));
+        for (int i = 0; i < out.size(); i++)
+        {
+            MilestoneRanker.Candidate c = out.get(i);
+            if (!c.kind().targetsItem())
+            {
+                continue;
+            }
+            for (String station : stationsFor(c.target()))
+            {
+                if (provided.add(station))
+                {
+                    all.stream().filter(x -> x.kind() == QuestKind.OBTAIN_ITEM && x.target().equals(station))
+                            .findFirst().ifPresent(out::add);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Quests for the picked candidates with prerequisites. Every quest "provides" an item: an item
+     * quest its target, an advancement the item it shows (unless every mod uses that item). Quest
+     * B then needs:
+     * <ul>
+     * <li>for an advancement, its nearest picked ancestor in the advancement tree;</li>
+     * <li>the providers of items in B's recipe chain (for an advancement, the chain of the item it
+     * shows), so a shaft needs the "Andesite Alloy" advancement;</li>
+     * <li>the providers of the station that makes B's item (a sheet made by pressing needs the
+     * mechanical press), unless the item can also be crafted by hand.</li>
+     * </ul>
+     * Cycles are broken (ancestors win, being listed first) and implied links removed.
      */
     public List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked)
     {
-        Map<String, String> itemQuest = new LinkedHashMap<>();
+        Map<String, String> providers = new LinkedHashMap<>();
         Map<String, String> advancementQuest = new LinkedHashMap<>();
         for (MilestoneRanker.Candidate c : picked)
         {
             if (c.kind().targetsItem())
             {
-                itemQuest.putIfAbsent(c.target(), c.questId(modId));
+                providers.putIfAbsent(c.target(), c.questId(modId));
             }
             else if (c.kind() == QuestKind.ADVANCEMENT)
             {
                 advancementQuest.put(c.target(), c.questId(modId));
+            }
+        }
+        for (MilestoneRanker.Candidate c : picked)
+        {
+            if (c.kind() == QuestKind.ADVANCEMENT && c.icon() != null && !ubiquitous(c.icon()))
+            {
+                providers.putIfAbsent(c.icon(), c.questId(modId));
             }
         }
         Map<String, String> parents = new HashMap<>();
@@ -170,17 +240,12 @@ public final class SkeletonBuilder
         Map<String, Set<String>> prerequisites = new LinkedHashMap<>();
         for (MilestoneRanker.Candidate c : picked)
         {
+            String self = c.questId(modId);
             Set<String> deps = new LinkedHashSet<>();
+            String item = null;
             if (c.kind().targetsItem())
             {
-                for (String item : chainItems(c.target()))
-                {
-                    String quest = itemQuest.get(item);
-                    if (quest != null)
-                    {
-                        deps.add(quest);
-                    }
-                }
+                item = c.target();
             }
             else if (c.kind() == QuestKind.ADVANCEMENT)
             {
@@ -194,8 +259,32 @@ public final class SkeletonBuilder
                     }
                     at = parents.get(at);
                 }
+                if (c.icon() != null && self.equals(providers.get(c.icon())))
+                {
+                    item = c.icon();
+                }
             }
-            prerequisites.put(c.questId(modId), deps);
+            if (item != null)
+            {
+                for (String station : stationsFor(item))
+                {
+                    String quest = providers.get(station);
+                    if (quest != null)
+                    {
+                        deps.add(quest);
+                    }
+                }
+                for (String part : chainItems(item))
+                {
+                    String quest = providers.get(part);
+                    if (quest != null)
+                    {
+                        deps.add(quest);
+                    }
+                }
+            }
+            deps.remove(self);
+            prerequisites.put(self, deps);
         }
         Map<String, List<String>> reduced = PrerequisiteGraph.reduce(prerequisites);
 

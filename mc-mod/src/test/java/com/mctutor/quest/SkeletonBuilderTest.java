@@ -109,7 +109,10 @@ class SkeletonBuilderTest
         assertTrue(gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:press")).isEmpty());
         assertTrue(gears.quest(alloy).isPresent());
         Quest firstPress = gears.quest(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")).orElseThrow();
-        assertEquals(List.of(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:root")), firstPress.prerequisites());
+        // Its ancestor first, then the parts of the press it shows (shaft and alloy are implied by the cog and casing).
+        assertEquals(List.of(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:root"),
+                Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:casing"),
+                Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:cog")), firstPress.prerequisites());
         Chapter farm = graph.chapter("farm").orElseThrow();
         assertTrue(farm.quest(Quest.idFor("farm", QuestKind.VISIT_DIMENSION, "farm:greenhouse")).isPresent());
         assertTrue(gears.quests().size() >= MilestoneRanker.MIN_QUESTS, gears.quests().toString());
@@ -174,6 +177,53 @@ class SkeletonBuilderTest
         return new PackInputs(List.of(new PackInputs.ModInfo("big", "Big", "1", List.of())), items, recipes, List.of(),
                 advancements, List.of(), List.of(), Set.of());
     }
+    @Test
+    void itemMadeByAMachineNeedsTheQuestThatProvidesTheMachine()
+    {
+        SkeletonBuilder builder = new SkeletonBuilder(TestPacks.pack(false));
+        List<MilestoneRanker.Candidate> picked = builder.candidates("gears").stream()
+                .filter(c -> c.target().equals("gears:plate") || c.target().equals("gears:first_press")).toList();
+        assertEquals(2, picked.size(), picked.toString());
+        // The plate is only made by pressing; the press is shown by the "Pressing matters" advancement.
+        Quest plate = builder.link("gears", picked).stream()
+                .filter(q -> q.target().id().equals("gears:plate")).findFirst().orElseThrow();
+        assertEquals(List.of(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:first_press")), plate.prerequisites());
+    }
+
+    @Test
+    void itemNeedsTheAdvancementThatShowsOneOfItsIngredients()
+    {
+        PackInputs base = TestPacks.pack(false);
+        List<PackInputs.AdvancementInfo> advancements = new java.util.ArrayList<>(base.advancements());
+        advancements.add(new PackInputs.AdvancementInfo("gears:alloyed", "gears:root", "Alloyed", "Make some alloy",
+                "gears:alloy", "task"));
+        PackInputs pack = new PackInputs(base.mods(), base.items(), base.recipes(), base.tags(), advancements,
+                base.dimensions(), base.bosses(), base.skipped());
+        Chapter gears = new SkeletonBuilder(pack).chapter("gears");
+        String alloyed = Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:alloyed");
+        assertTrue(gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:alloy")).isEmpty(),
+                "the advancement already asks for the alloy");
+        Quest shaft = gears.quest(Quest.idFor("gears", QuestKind.OBTAIN_ITEM, "gears:shaft")).orElseThrow();
+        assertEquals(List.of(alloyed), shaft.prerequisites());
+    }
+    @Test
+    void woodVariantsFoldIntoOneCandidate()
+    {
+        PackInputs base = TestPacks.pack(false);
+        List<PackInputs.ItemInfo> items = new java.util.ArrayList<>(base.items());
+        List<com.mctutor.client.knowledge.RecipeRecord> recipes = new java.util.ArrayList<>(base.recipes());
+        for (String wood : List.of("oak", "birch", "dark_oak"))
+        {
+            items.add(TestPacks.item("farm:" + wood + "_cabinet", true));
+            recipes.add(TestPacks.recipe("farm:" + wood + "_cabinet", "farm:" + wood + "_cabinet", "minecraft:" + wood + "_slab",
+                    "farm:knife"));
+        }
+        PackInputs pack = new PackInputs(base.mods(), items, recipes, base.tags(), base.advancements(), base.dimensions(),
+                base.bosses(), base.skipped());
+        List<String> ids = new SkeletonBuilder(pack).candidates("farm").stream().map(MilestoneRanker.Candidate::target).toList();
+        assertEquals(1, ids.stream().filter(i -> i.endsWith("_cabinet")).count(), ids.toString());
+        assertEquals("farm:cabinet", MilestoneRanker.variantKey("farm:dark_oak_cabinet"));
+    }
 
     @Test
     void bigModGetsALongChapterInReadableSections()
@@ -189,6 +239,7 @@ class SkeletonBuilderTest
         int listed = big.sections().stream().mapToInt(s -> s.quests().size()).sum();
         assertEquals(big.quests().size(), listed, "every quest is in exactly one section");
         assertTrue(big.sections().stream().anyMatch(s -> s.name().startsWith("Branch 0")), big.sections().toString());
+        SectionsTest.assertFlowsForward(big.sections(), big.quests());
 
         Chapter small = new SkeletonBuilder(TestPacks.pack(false)).chapter("farm");
         assertTrue(small.sections().isEmpty(), "a small chapter is one view");

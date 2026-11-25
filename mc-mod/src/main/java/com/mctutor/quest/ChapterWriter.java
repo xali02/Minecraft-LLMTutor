@@ -215,7 +215,7 @@ public final class ChapterWriter
         List<Quest> linked = out.stream().map(q -> q.withPrerequisites(reduced.getOrDefault(q.id(), List.of()))).toList();
         Chapter chapter = new Chapter(skeleton.modId(), title == null ? skeleton.title() : title,
                 summary == null ? skeleton.summary() : summary, skeleton.icon(), skeleton.position(), linked, Chapter.LLM,
-                skeleton.sections().isEmpty() ? List.of() : sections);
+                skeleton.sections().isEmpty() ? List.of() : Sections.flowForward(sections, linked));
         return new Result(chapter, true, maxRounds, problems);
     }
 

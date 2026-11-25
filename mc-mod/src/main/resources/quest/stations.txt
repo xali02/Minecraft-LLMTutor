@@ -1,0 +1,44 @@
+# Recipe type -> the block or item that runs it, for recipe types whose machine the name
+# heuristic in Stations cannot find. One line per type: <recipe type> <item> [<item> ...].
+# Types not listed here use the heuristic: an item of the type's mod whose id contains the
+# type's stem (create:milling -> create:millstone).
+minecraft:smelting minecraft:furnace
+minecraft:blasting minecraft:blast_furnace
+minecraft:smoking minecraft:smoker
+minecraft:campfire_cooking minecraft:campfire
+minecraft:stonecutting minecraft:stonecutter
+minecraft:smithing minecraft:smithing_table
+create:cutting create:mechanical_saw
+create:deploying create:deployer
+create:milling create:millstone
+create:crushing create:crushing_wheel
+create:splashing create:encased_fan
+create:haunting create:encased_fan
+create:mixing create:mechanical_mixer create:basin
+create:compacting create:mechanical_press create:basin
+create:pressing create:mechanical_press
+create:filling create:spout
+create:emptying create:item_drain
+create:mechanical_crafting create:mechanical_crafter
+create:sequenced_assembly create:deployer
+create:sandpaper_polishing create:sand_paper
+farmersdelight:cutting farmersdelight:cutting_board
+farmersdelight:cooking farmersdelight:cooking_pot
+botania:mana_infusion botania:mana_pool
+botania:petal_apothecary botania:apothecary_default
+botania:runic_altar botania:runic_altar
+botania:elven_trade botania:alfheim_portal
+botania:pure_daisy botania:pure_daisy
+botania:brew botania:brewery
+botania:orechid botania:orechid
+botania:orechid_ignem botania:orechid_ignem
+botania:marimorphosis botania:marimorphosis
+botania:terra_plate botania:terra_plate
+tconstruct:melting tconstruct:smeltery_controller
+tconstruct:alloying tconstruct:smeltery_controller
+tconstruct:casting_table tconstruct:seared_table
+tconstruct:casting_basin tconstruct:seared_basin
+tconstruct:molding_table tconstruct:seared_table
+tconstruct:part_builder tconstruct:part_builder
+tconstruct:tinker_station tconstruct:tinker_station
+tconstruct:modifier_worktable tconstruct:modifier_worktable

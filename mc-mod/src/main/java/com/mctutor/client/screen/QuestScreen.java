@@ -61,8 +61,10 @@ public class QuestScreen extends Screen
     private Button back;
     private final List<Button> detailButtons = new ArrayList<>();
 
+    private final List<Button> sectionButtons = new ArrayList<>();
     private boolean availableOnly;
     private String chapterId;
+    private int sectionIndex;
     private String selectedQuest;
     private double panX;
     private double panY;
@@ -111,10 +113,78 @@ public class QuestScreen extends Screen
     private void openChapter(String modId)
     {
         chapterId = modId;
+        sectionIndex = 0;
         selectedQuest = null;
         resetView();
         back.visible = true;
         rebuildDetailButtons();
+    }
+
+    /** Opens the chapter and section holding {@code questId} and selects it (from a link node). */
+    private void openQuest(String questId)
+    {
+        Optional<Chapter> chapter = QuestClient.graph().flatMap(g -> g.chapterOf(questId));
+        if (chapter.isEmpty())
+        {
+            return;
+        }
+        chapterId = chapter.get().modId();
+        List<Chapter.Section> views = chapter.get().views();
+        sectionIndex = 0;
+        for (int i = 0; i < views.size(); i++)
+        {
+            if (views.get(i).quests().contains(questId))
+            {
+                sectionIndex = i;
+            }
+        }
+        selectedQuest = questId;
+        resetView();
+        back.visible = true;
+        rebuildDetailButtons();
+    }
+
+    private Optional<Chapter.Section> section(Chapter chapter)
+    {
+        List<Chapter.Section> views = chapter.views();
+        return views.isEmpty() ? Optional.empty() : Optional.of(views.get(Mth.clamp(sectionIndex, 0, views.size() - 1)));
+    }
+
+    /** The quests of the open section, in chapter order. */
+    private static List<Quest> sectionQuests(Chapter chapter, Chapter.Section section)
+    {
+        return chapter.quests().stream().filter(q -> section.quests().contains(q.id())).toList();
+    }
+
+    /** A faded node for a quest outside the open section that one of its quests needs. */
+    private record External(String questId, String icon, int x, int y, boolean otherMod, String label)
+    {
+    }
+
+    private void rebuildSectionButtons()
+    {
+        sectionButtons.forEach(this::removeWidget);
+        sectionButtons.clear();
+        Optional<Chapter> chapter = chapterId == null ? Optional.empty() : QuestClient.graph().flatMap(g -> g.chapter(chapterId));
+        if (chapter.isEmpty() || chapter.get().views().size() < 2)
+        {
+            return;
+        }
+        int count = chapter.get().views().size();
+        sectionButtons.add(addRenderableWidget(Button.builder(Component.literal("<"), b ->
+        {
+            sectionIndex = (sectionIndex + count - 1) % count;
+            selectedQuest = null;
+            resetView();
+            rebuildDetailButtons();
+        }).bounds(8, TOP + 2, 16, 16).build()));
+        sectionButtons.add(addRenderableWidget(Button.builder(Component.literal(">"), b ->
+        {
+            sectionIndex = (sectionIndex + 1) % count;
+            selectedQuest = null;
+            resetView();
+            rebuildDetailButtons();
+        }).bounds(28, TOP + 2, 16, 16).build()));
     }
 
     private void resetView()
@@ -164,7 +234,8 @@ public class QuestScreen extends Screen
         else
         {
             Optional<Chapter> chapter = graph.get().chapter(chapterId);
-            hovered = chapter.isPresent() ? renderChapter(g, chapter.get(), progress, inCanvas ? wx : Double.NaN, wy) : null;
+            hovered = chapter.isPresent() ? renderChapter(g, graph.get(), chapter.get(), progress, inCanvas ? wx : Double.NaN, wy)
+                    : null;
         }
         g.pose().popPose();
         g.disableScissor();
@@ -173,6 +244,12 @@ public class QuestScreen extends Screen
                 + graph.get().questCount() + " quests done"
                 : graph.get().chapter(chapterId).map(c -> c.title() + "  " + Math.round(100 * progress.fractionDone(c)) + "%").orElse("");
         g.drawString(font, header, 340, 8, 0xFFFFFF);
+        graph.get().chapter(chapterId == null ? "" : chapterId).filter(c -> c.views().size() > 1).ifPresent(c ->
+        {
+            Chapter.Section s = section(c).orElseThrow();
+            g.drawString(font, s.name() + " (" + (Mth.clamp(sectionIndex, 0, c.views().size() - 1) + 1) + "/"
+                    + c.views().size() + ")", 50, TOP + 6, 0xFFFFFF);
+        });
         if (QuestClient.building())
         {
             g.drawString(font, "(updating...)", 340, 18, 0xA0A0A0);
@@ -192,6 +269,13 @@ public class QuestScreen extends Screen
                 }
             }
             g.renderComponentTooltip(font, lines, mouseX, mouseY);
+        }
+        else if (hovered instanceof External e)
+        {
+            g.renderComponentTooltip(font, List.of(Component.literal(e.label()),
+                    Component.literal(e.otherMod() ? "Recommended first, from another mod (click to open)"
+                            : "Needed first, in another section (click to open)").withStyle(net.minecraft.ChatFormatting.GRAY)),
+                    mouseX, mouseY);
         }
         else if (hovered instanceof Quest q)
         {
@@ -242,13 +326,14 @@ public class QuestScreen extends Screen
         return hovered;
     }
 
-    private Map<String, int[]> questPositions(Chapter chapter)
+    /** Layered layout of one section: columns by prerequisite depth within the section. */
+    private static Map<String, int[]> questPositions(List<Quest> quests)
     {
-        Map<String, Integer> depth = PrerequisiteGraph.depths(chapter.quests());
+        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
         Map<Integer, Integer> rows = new HashMap<>();
         Map<String, int[]> out = new HashMap<>();
         int maxDepth = depth.values().stream().max(Integer::compare).orElse(0);
-        for (Quest q : chapter.quests())
+        for (Quest q : quests)
         {
             int d = Math.max(0, depth.getOrDefault(q.id(), 0));
             int row = rows.merge(d, 1, Integer::sum) - 1;
@@ -257,23 +342,82 @@ public class QuestScreen extends Screen
         return out;
     }
 
-    private Object renderChapter(GuiGraphics g, Chapter chapter, QuestProgress progress, double wx, double wy)
+    /**
+     * Quests outside the section that its quests need: prerequisites in other sections of the
+     * chapter, and quests of other mods linked to them. Drawn faded in a column left of the
+     * section, one node per needed quest.
+     */
+    private static List<External> externals(QuestGraph graph, List<Quest> quests, Map<String, int[]> pos)
     {
-        Map<String, int[]> pos = questPositions(chapter);
-        for (Quest q : chapter.quests())
+        int minX = pos.values().stream().mapToInt(p -> p[0]).min().orElse(0);
+        Map<String, External> out = new java.util.LinkedHashMap<>();
+        for (Quest q : quests)
+        {
+            List<String> needs = new ArrayList<>();
+            q.prerequisites().stream().filter(p -> !pos.containsKey(p)).forEach(needs::add);
+            graph.linksInto(q.id()).forEach(l -> needs.add(l.needs()));
+            for (String id : needs)
+            {
+                if (out.containsKey(id))
+                {
+                    continue;
+                }
+                Optional<Quest> other = graph.quest(id);
+                Optional<Chapter> owner = graph.chapterOf(id);
+                if (other.isPresent() && owner.isPresent())
+                {
+                    boolean otherMod = !owner.get().modId().equals(com.mctutor.quest.QuestLink.modOf(q.id()));
+                    out.put(id, new External(id, other.get().icon(), minX - QUEST_DX, out.size() * QUEST_DY, otherMod,
+                            other.get().title() + (otherMod ? " (" + owner.get().title() + ")" : "")));
+                }
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private Object renderChapter(GuiGraphics g, QuestGraph graph, Chapter chapter, QuestProgress progress, double wx, double wy)
+    {
+        Optional<Chapter.Section> section = section(chapter);
+        List<Quest> quests = section.map(s -> sectionQuests(chapter, s)).orElse(chapter.quests());
+        Map<String, int[]> pos = questPositions(quests);
+        List<External> externals = externals(graph, quests, pos);
+        Map<String, External> externalById = new HashMap<>();
+        externals.forEach(e -> externalById.put(e.questId(), e));
+        for (Quest q : quests)
         {
             int[] b = pos.get(q.id());
             for (String pre : q.prerequisites())
             {
                 int[] a = pos.get(pre);
+                External e = externalById.get(pre);
                 if (a != null)
                 {
                     line(g, a[0], a[1], b[0], b[1], 2, progress.isDone(pre) ? DONE : 0xFF606060);
                 }
+                else if (e != null)
+                {
+                    line(g, e.x(), e.y(), b[0], b[1], 1, 0xFF505050);
+                }
+            }
+            for (com.mctutor.quest.QuestLink link : graph.linksInto(q.id()))
+            {
+                External e = externalById.get(link.needs());
+                if (e != null)
+                {
+                    line(g, e.x(), e.y(), b[0], b[1], 1, progress.isDone(link.needs()) ? DONE : 0xFF6090E0);
+                }
             }
         }
         Object hovered = null;
-        for (Quest q : chapter.quests())
+        for (External e : externals)
+        {
+            node(g, e.x(), e.y(), e.otherMod() ? 0xFF6090E0 : 0xFF707070, e.icon(), false);
+            if (Math.abs(wx - e.x()) <= NODE / 2.0 && Math.abs(wy - e.y()) <= NODE / 2.0)
+            {
+                hovered = e;
+            }
+        }
+        for (Quest q : quests)
         {
             int[] p = pos.get(q.id());
             QuestStatus status = progress.status(q);
@@ -383,6 +527,23 @@ public class QuestScreen extends Screen
                         progress.isDone(pre) ? 0x7FD08A : 0xC0C0C0);
             }
         }
+        List<com.mctutor.quest.QuestLink> into = graph.linksInto(q.id());
+        if (!into.isEmpty())
+        {
+            y = text(g, Component.literal("Recommended first:"), x + 6, y + 4, w, 0xFFFFFF);
+            for (com.mctutor.quest.QuestLink link : into)
+            {
+                y = text(g, Component.literal((progress.isDone(link.needs()) ? "[x] " : "[ ] ") + link.reason()), x + 10, y,
+                        w - 4, progress.isDone(link.needs()) ? 0x7FD08A : 0x9DB8F0);
+            }
+        }
+        List<com.mctutor.quest.QuestLink> out = graph.linksOutOf(q.id());
+        if (!out.isEmpty())
+        {
+            String users = String.join(", ", out.stream().map(l -> graph.quest(l.quest()).map(Quest::title).orElse(l.quest())
+                    + " (" + graph.chapterOf(l.quest()).map(Chapter::title).orElse("") + ")").toList());
+            y = text(g, Component.literal("Used by: " + users), x + 6, y + 4, w, 0x9DB8F0);
+        }
         if (!q.sources().isEmpty())
         {
             y = text(g, Component.literal("Sources: " + String.join(", ", q.sources())), x + 6, y + 4, w, 0x808080);
@@ -457,6 +618,7 @@ public class QuestScreen extends Screen
 
     private void rebuildDetailButtons()
     {
+        rebuildSectionButtons();
         detailButtons.forEach(this::removeWidget);
         detailButtons.clear();
         Optional<Quest> quest = selectedQuest == null ? Optional.empty()
@@ -532,8 +694,18 @@ public class QuestScreen extends Screen
             Optional<Chapter> chapter = graph.chapter(chapterId);
             if (chapter.isPresent())
             {
-                Map<String, int[]> pos = questPositions(chapter.get());
-                for (Quest q : chapter.get().quests())
+                Optional<Chapter.Section> section = section(chapter.get());
+                List<Quest> quests = section.map(s -> sectionQuests(chapter.get(), s)).orElse(chapter.get().quests());
+                Map<String, int[]> pos = questPositions(quests);
+                for (External e : externals(graph, quests, pos))
+                {
+                    if (Math.abs(wx - e.x()) <= NODE / 2.0 && Math.abs(wy - e.y()) <= NODE / 2.0)
+                    {
+                        openQuest(e.questId());
+                        return true;
+                    }
+                }
+                for (Quest q : quests)
                 {
                     int[] p = pos.get(q.id());
                     if (Math.abs(wx - p[0]) <= NODE / 2.0 && Math.abs(wy - p[1]) <= NODE / 2.0)

@@ -142,7 +142,7 @@ public final class Sections
             for (int part = 0; part < parts; part++)
             {
                 List<String> slice = ids.subList(part * each, Math.min(ids.size(), (part + 1) * each));
-                out.add(new Chapter.Section(parts == 1 ? name : name + " " + (part + 1), slice));
+                out.add(new Chapter.Section(parts == 1 ? name : name + " " + (part + 1), slice, ordered.get(i).intro()));
             }
         }
         return uniqueNames(out);
@@ -161,7 +161,7 @@ public final class Sections
             {
                 name = name + " " + seen.merge(name, 1, Integer::sum);
             }
-            out.add(new Chapter.Section(name, section.quests()));
+            out.add(new Chapter.Section(name, section.quests(), section.intro()));
         }
         return out;
     }

@@ -20,6 +20,7 @@ final class RecipeStats
     private final Map<String, List<String>> tagMembers = new HashMap<>();
     private final Map<String, Integer> globalUses = new HashMap<>();
     private final Map<String, List<RecipeRecord>> byResult = new HashMap<>();
+    private final Map<String, java.util.Set<String>> madeFrom = new HashMap<>();
 
     RecipeStats(List<RecipeRecord> recipes, List<TagRecord> tags)
     {
@@ -36,6 +37,10 @@ final class RecipeStats
             for (String item : itemsUsed(recipe))
             {
                 globalUses.merge(item, 1, Integer::sum);
+                if (recipe.resultId() != null && !recipe.resultId().equals(item))
+                {
+                    madeFrom.computeIfAbsent(item, k -> new java.util.LinkedHashSet<>()).add(recipe.resultId());
+                }
             }
             if (recipe.resultId() != null)
             {
@@ -84,6 +89,12 @@ final class RecipeStats
     int globalUses(String itemId)
     {
         return globalUses.getOrDefault(itemId, 0);
+    }
+
+    /** Distinct items made by recipes that take {@code itemId}, in recipe order. */
+    java.util.Set<String> madeFrom(String itemId)
+    {
+        return madeFrom.getOrDefault(itemId, java.util.Set.of());
     }
 
     List<RecipeRecord> producing(String itemId)

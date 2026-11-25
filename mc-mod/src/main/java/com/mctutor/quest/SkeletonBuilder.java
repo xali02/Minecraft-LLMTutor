@@ -167,8 +167,10 @@ public final class SkeletonBuilder
         String name = mod == null ? modId : mod.name();
         String icon = all.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).map(MilestoneRanker.Candidate::icon)
                 .findFirst().orElse(quests.isEmpty() ? null : quests.get(0).icon());
-        String summary = name + ": " + quests.size() + " milestones, in the order its recipes need them.";
-        return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, Sections.assign(quests, inputs, stats));
+        TutorialText text = new TutorialText(this);
+        List<Chapter.Section> sections = text.intros(modId, Sections.assign(quests, inputs, stats), quests);
+        String summary = text.summary(modId, name, quests, sections.size());
+        return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, sections);
     }
 
     /**
@@ -289,6 +291,7 @@ public final class SkeletonBuilder
         Map<String, List<String>> reduced = PrerequisiteGraph.reduce(prerequisites);
 
         List<Quest> quests = new ArrayList<>();
+        Map<String, String> leads = new HashMap<>();
         for (MilestoneRanker.Candidate c : picked)
         {
             String id = c.questId(modId);
@@ -296,10 +299,12 @@ public final class SkeletonBuilder
             {
                 continue;
             }
-            quests.add(GuideHowTo.apply(guides, modId, new Quest(id, c.title(), c.detail(), c.icon(), c.kind(),
-                    QuestTarget.of(c.target()), reduced.getOrDefault(id, List.of()), c.sources())));
+            // An item's recipe line is rewritten as the How line; other kinds keep their own text as the lead.
+            leads.put(id, c.kind().targetsItem() ? "" : c.detail());
+            quests.add(new Quest(id, c.title(), "", c.icon(), c.kind(), QuestTarget.of(c.target()),
+                    reduced.getOrDefault(id, List.of()), c.sources()));
         }
-        return quests;
+        return new TutorialText(this).write(modId, quests, leads);
     }
 
     private final Map<String, Set<String>> chains = new HashMap<>();

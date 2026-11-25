@@ -32,6 +32,23 @@ class QuestJsonTest
     }
 
     @Test
+    void sectionIntroRoundTripsAndOldFilesReadWithoutOne()
+    {
+        QuestGraph graph = sample();
+        Chapter create = graph.chapters().get(0);
+        // A chapter keeps sections only when it has at least two.
+        Chapter withIntro = create.withSections(List.of(
+                new Chapter.Section("Basics", List.of(create.quests().get(0).id()), "Andesite alloy is the base of every early machine."),
+                new Chapter.Section("Shafts", List.of(create.quests().get(1).id()))));
+        QuestGraph changed = new QuestGraph(graph.fingerprint(), graph.generatedAt(), graph.mods(),
+                List.of(withIntro, graph.chapters().get(1)), graph.modEdges());
+        QuestGraph read = QuestJson.graphFromJson(QuestJson.toJson(changed));
+        assertEquals("Andesite alloy is the base of every early machine.", read.chapters().get(0).sections().get(0).intro());
+        String old = QuestJson.toJson(changed).replace("\"intro\": \"Andesite alloy is the base of every early machine.\"", "\"x\": 1");
+        assertEquals("", QuestJson.graphFromJson(old).chapters().get(0).sections().get(0).intro());
+    }
+
+    @Test
     void graphRoundTripsThroughJsonAndStore(@TempDir Path dir) throws IOException
     {
         QuestGraph graph = sample();

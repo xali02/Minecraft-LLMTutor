@@ -22,13 +22,28 @@ public record Chapter(String modId, String title, String summary, String icon, G
     /** The section that takes quests no other section lists. */
     public static final String MORE = "More";
 
-    /** A named group of quests shown together. */
-    public record Section(String name, List<String> quests)
+    /**
+     * A named group of quests shown together.
+     *
+     * @param intro a few sentences from the mod guides on what the section is about; empty when none fits
+     */
+    public record Section(String name, List<String> quests, String intro)
     {
         public Section
         {
             name = name == null || name.isBlank() ? MORE : name;
             quests = quests == null ? List.of() : List.copyOf(quests);
+            intro = intro == null ? "" : intro;
+        }
+
+        public Section(String name, List<String> quests)
+        {
+            this(name, quests, "");
+        }
+
+        public Section withIntro(String text)
+        {
+            return new Section(name, quests, text);
         }
     }
 
@@ -69,7 +84,7 @@ public record Chapter(String modId, String title, String summary, String icon, G
             List<String> kept = section.quests().stream().filter(ids::contains).filter(placed::add).toList();
             if (!kept.isEmpty())
             {
-                out.add(new Section(section.name(), kept));
+                out.add(new Section(section.name(), kept, section.intro()));
             }
         }
         List<String> rest = quests.stream().map(Quest::id).filter(id -> !placed.contains(id)).toList();
@@ -91,7 +106,7 @@ public record Chapter(String modId, String title, String summary, String icon, G
             {
                 List<String> merged = new ArrayList<>(out.get(more).quests());
                 merged.addAll(rest);
-                out.set(more, new Section(MORE, merged));
+                out.set(more, new Section(MORE, merged, out.get(more).intro()));
             }
         }
         return out.size() <= 1 ? List.of() : List.copyOf(out);

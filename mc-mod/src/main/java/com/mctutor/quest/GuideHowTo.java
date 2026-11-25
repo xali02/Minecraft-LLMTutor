@@ -17,7 +17,7 @@ import java.util.Locale;
 public final class GuideHowTo
 {
     static final int PASSAGES = 3;
-    static final int MAX_CHARS = 260;
+    static final int MAX_CHARS = 360;
 
     /** Guide search for one mod. */
     public interface Search

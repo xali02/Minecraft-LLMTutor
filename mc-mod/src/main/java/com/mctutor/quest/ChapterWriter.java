@@ -187,7 +187,7 @@ public final class ChapterWriter
                     chapterByTarget.putIfAbsent(q.target().id(), q);
                 }
             }
-            sections.add(new Chapter.Section(section.name(), ids));
+            sections.add(new Chapter.Section(section.name(), ids, section.intro()));
         }
         if (accepted == 0)
         {

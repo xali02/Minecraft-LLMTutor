@@ -48,7 +48,8 @@ public final class QuestJson
                 quests.add(new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(),
                         q.prerequisites(), q.sources()));
             }
-            chapters.add(new Chapter(c.modId(), c.title(), c.summary(), c.icon(), c.position(), quests, c.author()));
+            chapters.add(new Chapter(c.modId(), c.title(), c.summary(), c.icon(), c.position(), quests, c.author(),
+                    c.sections()));
         }
         List<ModEdge> edges = new ArrayList<>();
         for (ModEdge e : graph.modEdges())

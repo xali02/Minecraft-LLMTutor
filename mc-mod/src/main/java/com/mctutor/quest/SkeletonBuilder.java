@@ -126,7 +126,7 @@ public final class SkeletonBuilder
         String icon = all.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).map(MilestoneRanker.Candidate::icon)
                 .findFirst().orElse(quests.isEmpty() ? null : quests.get(0).icon());
         String summary = name + ": " + quests.size() + " milestones, in the order its recipes need them.";
-        return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON);
+        return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, Sections.assign(quests, inputs, stats));
     }
 
     /**

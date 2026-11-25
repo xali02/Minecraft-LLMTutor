@@ -21,10 +21,10 @@ import java.util.Set;
  */
 public final class MilestoneRanker
 {
-    public static final int MAX_MILESTONES = 16;
-    static final int MAX_DIMENSIONS = 2;
-    static final int MAX_BOSSES = 3;
-    static final int MAX_ADVANCEMENTS = 5;
+    /** Items per chapter: this factor times the square root of the mod's qualifying items. */
+    public static final double ITEM_FACTOR = 2.5;
+    /** A chapter gets at least this many quests when the mod has them. */
+    public static final int MIN_QUESTS = 8;
     static final double MACHINE_BONUS = 3.0;
     /** Per crafted ingredient: an end product built from made parts (a jetpack) is a milestone too. */
     static final double END_PRODUCT = 0.5;
@@ -73,10 +73,9 @@ public final class MilestoneRanker
     /** Recipe results that are shape variants of a block, not milestones of their own. */
     static final List<String> DECOR = List.of("_stairs", "_slab", "_wall", "_fence", "_fence_gate", "_pane", "_door",
             "_trapdoor", "_button", "_pressure_plate", "_sign", "_hanging_sign", "_carpet", "_banner", "_bed", "_pillar");
-    /** An item needs this score to be picked while the chapter has {@link #MIN_MILESTONES}. */
+    /** An item with this score qualifies; lower ones only fill a chapter up to {@link #MIN_QUESTS}. */
     static final double FILL_SCORE = 1.0;
-    static final int MIN_MILESTONES = 8;
-    /** Items picked per family of ids sharing a first or last word. */
+    /** Items picked per family of ids sharing a first or last word, before it grows with the chapter. */
     static final int FAMILY_CAP = 2;
 
     static boolean decorative(String itemId)
@@ -147,20 +146,41 @@ public final class MilestoneRanker
         return out;
     }
 
-    /** The skeleton's pick: dimensions, bosses and the top advancements, then items to {@link #MAX_MILESTONES}. */
+    /**
+     * How many items a mod with {@code qualifying} items (score at least {@link #FILL_SCORE},
+     * variants folded) gets: {@link #ITEM_FACTOR} times the square root, so a mod with 9 core
+     * items gets 8 and one with 400 gets 50. Growth slows with size, so a huge mod gets a long
+     * chapter split into sections rather than every item it adds.
+     */
+    public static int itemCount(int qualifying)
+    {
+        return Math.min(qualifying, (int) Math.ceil(ITEM_FACTOR * Math.sqrt(qualifying)));
+    }
+
+    /**
+     * The skeleton's pick, by rule rather than a fixed cap: every dimension, boss and
+     * advancement of the mod (challenges: the square root of their number), then
+     * {@link #itemCount} items, best first, with at most a few items per family of ids sharing
+     * a first or last word. A small mod is topped up to {@link #MIN_QUESTS} with lower items.
+     */
     public static List<Candidate> select(List<Candidate> candidates)
     {
         List<Candidate> out = new ArrayList<>();
-        take(out, candidates, QuestKind.VISIT_DIMENSION, MAX_DIMENSIONS);
-        take(out, candidates, QuestKind.KILL_ENTITY, MAX_BOSSES);
-        take(out, candidates, QuestKind.ADVANCEMENT, MAX_ADVANCEMENTS);
+        take(out, candidates, QuestKind.VISIT_DIMENSION, Integer.MAX_VALUE);
+        take(out, candidates, QuestKind.KILL_ENTITY, Integer.MAX_VALUE);
+        List<Candidate> advancements = candidates.stream().filter(c -> c.kind() == QuestKind.ADVANCEMENT).toList();
+        List<Candidate> challenges = advancements.stream().filter(MilestoneRanker::challenge).toList();
+        advancements.stream().filter(c -> !challenge(c)).forEach(out::add);
+        challenges.stream().sorted(Comparator.comparing(Candidate::score, Comparator.reverseOrder()))
+                .limit((long) Math.ceil(Math.sqrt(challenges.size()))).forEach(out::add);
         // An advancement already asks for the item it shows.
         java.util.Set<String> shown = new java.util.HashSet<>();
         out.stream().filter(c -> c.kind() == QuestKind.ADVANCEMENT).forEach(c -> shown.add(c.icon()));
         List<Candidate> items = candidates.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM)
                 .filter(c -> !shown.contains(c.target())).toList();
-        // At most FAMILY_CAP items sharing a first or last word, so sixteen casts or waystone
-        // variants never fill a chapter.
+        long qualifying = items.stream().filter(c -> c.score() >= FILL_SCORE).count();
+        int wanted = itemCount((int) qualifying);
+        int familyCap = FAMILY_CAP + wanted / 15;
         Map<String, Integer> families = new HashMap<>();
         List<Candidate> diverse = new ArrayList<>();
         for (Candidate c : items)
@@ -168,7 +188,7 @@ public final class MilestoneRanker
             String[] words = PackInputs.path(variantKey(c.target())).split("_");
             String last = "last:" + words[words.length - 1];
             String first = words.length > 1 ? "first:" + words[0] : null;
-            if (families.getOrDefault(last, 0) < FAMILY_CAP && (first == null || families.getOrDefault(first, 0) < FAMILY_CAP))
+            if (families.getOrDefault(last, 0) < familyCap && (first == null || families.getOrDefault(first, 0) < familyCap))
             {
                 diverse.add(c);
                 families.merge(last, 1, Integer::sum);
@@ -178,10 +198,15 @@ public final class MilestoneRanker
                 }
             }
         }
-        int room = MAX_MILESTONES - out.size();
-        diverse.stream().filter(c -> c.score() >= FILL_SCORE).limit(Math.max(0, room)).forEach(out::add);
-        diverse.stream().filter(c -> c.score() < FILL_SCORE).limit(Math.max(0, MIN_MILESTONES - out.size())).forEach(out::add);
+        diverse.stream().filter(c -> c.score() >= FILL_SCORE).limit(wanted).forEach(out::add);
+        diverse.stream().filter(c -> c.score() < FILL_SCORE).limit(Math.max(0, MIN_QUESTS - out.size())).forEach(out::add);
         return out;
+    }
+
+    /** Challenge advancements are scored below every task and goal of the same depth. */
+    static boolean challenge(Candidate c)
+    {
+        return c.kind() == QuestKind.ADVANCEMENT && c.score() < 30;
     }
 
     private static void take(List<Candidate> out, List<Candidate> all, QuestKind kind, int limit)

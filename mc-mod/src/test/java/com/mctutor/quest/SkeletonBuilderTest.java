@@ -112,7 +112,7 @@ class SkeletonBuilderTest
         assertEquals(List.of(Quest.idFor("gears", QuestKind.ADVANCEMENT, "gears:root")), firstPress.prerequisites());
         Chapter farm = graph.chapter("farm").orElseThrow();
         assertTrue(farm.quest(Quest.idFor("farm", QuestKind.VISIT_DIMENSION, "farm:greenhouse")).isPresent());
-        assertTrue(gears.quests().size() <= MilestoneRanker.MAX_MILESTONES);
+        assertTrue(gears.quests().size() >= MilestoneRanker.MIN_QUESTS, gears.quests().toString());
     }
 
     @Test
@@ -127,5 +127,71 @@ class SkeletonBuilderTest
         QuestGraph again = new SkeletonBuilder(TestPacks.pack(true)).build("fp2", "later", graph.withChapter(moved));
         assertEquals(new GridPos(7, 7), again.chapter("farm").orElseThrow().position());
         assertEquals(gears, again.chapter("gears").orElseThrow().position());
+    }
+
+    @Test
+    void questCountGrowsWithTheSquareRootOfQualifyingItems()
+    {
+        assertEquals(0, MilestoneRanker.itemCount(0));
+        assertEquals(3, MilestoneRanker.itemCount(3));
+        assertEquals(8, MilestoneRanker.itemCount(9));
+        assertEquals(25, MilestoneRanker.itemCount(100));
+        assertEquals(50, MilestoneRanker.itemCount(400));
+    }
+
+    /** A synthetic big mod: 300 parts, each used by three machines' recipes, and 40 advancements in 4 branches. */
+    static PackInputs bigMod()
+    {
+        List<PackInputs.ItemInfo> items = new java.util.ArrayList<>();
+        List<com.mctutor.client.knowledge.RecipeRecord> recipes = new java.util.ArrayList<>();
+        List<PackInputs.AdvancementInfo> advancements = new java.util.ArrayList<>();
+        advancements.add(new PackInputs.AdvancementInfo("big:root", null, "Big", "", "big:part0", "task"));
+        for (int i = 0; i < 300; i++)
+        {
+            items.add(TestPacks.item("big:part" + i, i % 50 == 0));
+            for (int u = 1; u <= 3; u++)
+            {
+                String product = "big:widget" + i + "x" + u;
+                items.add(TestPacks.item(product, false));
+                recipes.add(TestPacks.recipe("big:" + (u == 1 ? "press" : "mix") + "_" + i + "_" + u, product, "big:part" + i));
+            }
+            recipes.add(TestPacks.recipe("big:part" + i, "big:part" + i, "minecraft:iron_ingot"));
+        }
+        for (int b = 0; b < 4; b++)
+        {
+            String branch = "big:branch" + b;
+            advancements.add(new PackInputs.AdvancementInfo(branch, "big:root", "Branch " + b, "", "minecraft:book", "task"));
+            String parent = branch;
+            for (int k = 0; k < 9; k++)
+            {
+                String id = branch + "/step" + k;
+                advancements.add(new PackInputs.AdvancementInfo(id, parent, "Step " + b + "." + k, "", "minecraft:book", "goal"));
+                parent = id;
+            }
+        }
+        items.add(TestPacks.item("minecraft:iron_ingot", false));
+        items.add(TestPacks.item("minecraft:book", false));
+        return new PackInputs(List.of(new PackInputs.ModInfo("big", "Big", "1", List.of())), items, recipes, List.of(),
+                advancements, List.of(), List.of(), Set.of());
+    }
+
+    @Test
+    void bigModGetsALongChapterInReadableSections()
+    {
+        SkeletonBuilder builder = new SkeletonBuilder(bigMod());
+        Chapter big = builder.chapter("big");
+        assertTrue(big.quests().size() > 60, "41 advancements + about 2.5 * sqrt(300) items: " + big.quests().size());
+        assertTrue(big.sections().size() >= 4, big.sections().toString());
+        for (Chapter.Section section : big.sections())
+        {
+            assertTrue(section.quests().size() <= Sections.SECTION_MAX, section.toString());
+        }
+        int listed = big.sections().stream().mapToInt(s -> s.quests().size()).sum();
+        assertEquals(big.quests().size(), listed, "every quest is in exactly one section");
+        assertTrue(big.sections().stream().anyMatch(s -> s.name().startsWith("Branch 0")), big.sections().toString());
+
+        Chapter small = new SkeletonBuilder(TestPacks.pack(false)).chapter("farm");
+        assertTrue(small.sections().isEmpty(), "a small chapter is one view");
+        assertEquals(1, small.views().size());
     }
 }

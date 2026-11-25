@@ -1,7 +1,10 @@
 package com.mctutor.quest;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * One content mod's milestones.
@@ -9,12 +12,25 @@ import java.util.Optional;
  * @param icon     item id drawn for the mod on the pack map
  * @param position saved pack-map position; kept across rebuilds so the map does not move
  * @param author   {@link #SKELETON} for the offline result, {@link #LLM} once the writing pass ran
+ * @param sections how the quests are grouped into views; empty means one view of every quest
  */
 public record Chapter(String modId, String title, String summary, String icon, GridPos position, List<Quest> quests,
-                      String author)
+                      String author, List<Section> sections)
 {
     public static final String SKELETON = "skeleton";
     public static final String LLM = "llm";
+    /** The section that takes quests no other section lists. */
+    public static final String MORE = "More";
+
+    /** A named group of quests shown together. */
+    public record Section(String name, List<String> quests)
+    {
+        public Section
+        {
+            name = name == null || name.isBlank() ? MORE : name;
+            quests = quests == null ? List.of() : List.copyOf(quests);
+        }
+    }
 
     public Chapter
     {
@@ -28,6 +44,63 @@ public record Chapter(String modId, String title, String summary, String icon, G
         position = position == null ? new GridPos(0, 0) : position;
         quests = quests == null ? List.of() : List.copyOf(quests);
         author = author == null || author.isBlank() ? SKELETON : author;
+        sections = normalize(sections, quests);
+    }
+
+    public Chapter(String modId, String title, String summary, String icon, GridPos position, List<Quest> quests,
+                   String author)
+    {
+        this(modId, title, summary, icon, position, quests, author, List.of());
+    }
+
+    /** Sections listing only existing quests, each quest once; unlisted quests go to {@link #MORE}. */
+    private static List<Section> normalize(List<Section> sections, List<Quest> quests)
+    {
+        if (sections == null || sections.isEmpty())
+        {
+            return List.of();
+        }
+        Set<String> ids = new HashSet<>();
+        quests.forEach(q -> ids.add(q.id()));
+        Set<String> placed = new HashSet<>();
+        List<Section> out = new ArrayList<>();
+        for (Section section : sections)
+        {
+            List<String> kept = section.quests().stream().filter(ids::contains).filter(placed::add).toList();
+            if (!kept.isEmpty())
+            {
+                out.add(new Section(section.name(), kept));
+            }
+        }
+        List<String> rest = quests.stream().map(Quest::id).filter(id -> !placed.contains(id)).toList();
+        if (!rest.isEmpty())
+        {
+            int more = -1;
+            for (int i = 0; i < out.size(); i++)
+            {
+                if (out.get(i).name().equals(MORE))
+                {
+                    more = i;
+                }
+            }
+            if (more < 0)
+            {
+                out.add(new Section(MORE, rest));
+            }
+            else
+            {
+                List<String> merged = new ArrayList<>(out.get(more).quests());
+                merged.addAll(rest);
+                out.set(more, new Section(MORE, merged));
+            }
+        }
+        return out.size() <= 1 ? List.of() : List.copyOf(out);
+    }
+
+    /** The views of this chapter: its sections, or one section of every quest. */
+    public List<Section> views()
+    {
+        return sections.isEmpty() ? List.of(new Section(title, quests.stream().map(Quest::id).toList())) : sections;
     }
 
     public Optional<Quest> quest(String id)
@@ -37,11 +110,16 @@ public record Chapter(String modId, String title, String summary, String icon, G
 
     public Chapter withPosition(GridPos newPosition)
     {
-        return new Chapter(modId, title, summary, icon, newPosition, quests, author);
+        return new Chapter(modId, title, summary, icon, newPosition, quests, author, sections);
     }
 
     public Chapter withContent(String newTitle, String newSummary, List<Quest> newQuests, String newAuthor)
     {
-        return new Chapter(modId, newTitle, newSummary, icon, position, newQuests, newAuthor);
+        return new Chapter(modId, newTitle, newSummary, icon, position, newQuests, newAuthor, sections);
+    }
+
+    public Chapter withSections(List<Section> newSections)
+    {
+        return new Chapter(modId, title, summary, icon, position, quests, author, newSections);
     }
 }

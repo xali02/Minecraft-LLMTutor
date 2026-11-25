@@ -7,8 +7,14 @@ mods and shows it in a quest book:
 - **Pack map**: one node per content mod, with links between mods (one mod's
   recipes use another's items, a declared dependency, or shared material tags).
 - **Mod chapter**: the mod's milestones (key machines, core items,
-  dimensions, bosses, advancements), laid out by what each needs first.
-- **Quest detail**: description, recipe, prerequisites, sources, a
+  dimensions, bosses, advancements), laid out by what each needs first. The
+  number of quests grows with the mod's content (no fixed limit); a chapter of
+  more than 20 quests is split into sections.
+- **Links between mods**: a quest that uses another mod's milestone item shows
+  that quest as recommended first. These links never lock a quest, and they are
+  capped so the graph stays readable.
+- **Quest detail**: description with a how-to line from the mod guide, recipe,
+  prerequisites, recommended quests of other mods, sources, a
   **Show in JEI** button when JEI is installed, and **Ask tutor**, which opens
   chat with an `/aitutor` question about the quest.
 
@@ -31,7 +37,8 @@ cd mc-mod
 
 The quest graph is built offline from the recipes, registries and
 advancements. With a DeepSeek API key, a second pass also writes each
-chapter's quest titles and descriptions from the mod guides. Put the key in
+chapter's quest titles and descriptions, one section at a time, from the mod
+guides and the game's own registry and recipe facts. Put the key in
 `config/mctutor.properties` of the game folder (`run/` in the dev runtime) as
 `deepseek.api_key=<key>`; `/aitutor` needs it too.
 
@@ -39,7 +46,10 @@ chapter's quest titles and descriptions from the mod guides. Put the key in
 
 Open the quest book with **K** or the **Q** button above the inventory. Drag to
 pan, scroll to zoom, click a mod to open its chapter and a quest for its
-details. **Backspace** returns to the pack map. The search box and the
+details. In a long chapter, `<` and `>` page through its sections. Faded
+nodes on the left are quests the section needs from another section or, in
+blue, from another mod; click one to jump there. **Backspace** returns to the
+pack map. The search box and the
 **Available now** filter dim everything else.
 
 | Node colour | Meaning |
@@ -77,9 +87,12 @@ still exists.
 Notes on how mods work, written from each mod's wiki, CurseForge page and
 mcmod.cn, are in `mc-mod/src/main/resources/mod_guides/<modid>/` (one folder
 per mod, with a `sources.md` of the pages used). `skipped.txt` lists the
-libraries left without one; they get no chapter. Guide passages go into the
-chapter-writing pass and into `/aitutor`, which can also search the guides
-itself. Your own notes go in `config/mctutor/mod_guides/<modid>/` (also with a
+libraries left without one; they get no chapter. Guide passages give each
+quest a how-to line offline, go into the chapter-writing pass and into
+`/aitutor`, which can also search the guides itself. A second knowledge base,
+built from the game's registries and recipes, covers every installed mod,
+including those without a guide; it feeds the chapter-writing pass and
+`/aitutor` (`search_game_knowledge`). Your own notes go in `config/mctutor/mod_guides/<modid>/` (also with a
 `sources.md`).
 
 To test with release mods in the dev runtime, put the jars in
@@ -92,9 +105,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout.
 ```powershell
 cd mc-mod
 .\gradlew.bat build              # JUnit tests
-.\gradlew.bat runGameTestServer  # 5 in-world GameTests
+.\gradlew.bat runGameTestServer  # 7 in-world GameTests
 ```
 
 The quest GameTests build the graph from the mods loaded in the test server,
-check that every content mod has a chapter and every quest id resolves, and
-that a changed mod set rebuilds only the changed chapter.
+check that every content mod has a chapter, every quest id and link end
+resolves, the link caps and section size hold, and that a changed mod set
+rebuilds only the changed chapter.

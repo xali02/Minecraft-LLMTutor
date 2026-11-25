@@ -16,16 +16,17 @@ advancement tree is read from the integrated server.
 | `client/context` | Game context collection: inventory, position, mods, `ModpackFingerprint`, `AdvancementCollector`, `ActivityRecorder` |
 | `client/knowledge` | Knowledge pack export (recipes, tags, advancement tree), `KnowledgeIndex`, `RecipeChain` |
 | `client/engine` | `DeepSeekClient`, `EngineConfig`, `ToolLoop`, `AnswerService`, `TutorEngine` (entry for `/aitutor`), lookup tools |
-| `knowledge` | `Bm25Index`, `ModKnowledgeBase`, `ModCapabilities` (registry profile of a mod) |
+| `knowledge` | `Bm25Index`, `ModKnowledgeBase` (one document per item, block, creature and mod, from the registries and recipes of the client or server level), `ModCapabilities` (registry profile of a mod) |
 | `knowledge/guide` | Mod guides: `GuideParser`, `GuideLibrary` (folders, BM25 search), `ModGuides` (bundled and config folders, installed-mod filter) |
 | `gametest` | In-world GameTests |
 
 ## Quest graph (`quest`)
 
-`QuestGraph { fingerprint, generatedAt, mods, chapters[], modEdges[] }`;
-`Chapter { modId, title, summary, icon, position, quests[], author }`;
+`QuestGraph { fingerprint, generatedAt, mods, chapters[], modEdges[], questLinks[] }`;
+`Chapter { modId, title, summary, icon, position, quests[], author, sections[] }`;
 `Quest { id, title, description, icon, kind, target, prerequisites[], sources[] }`;
-`ModEdge { from, to, kind, weight, reason }`. A quest id is
+`ModEdge { from, to, kind, weight, reason }`;
+`QuestLink { quest, needs, reason }`. A quest id is
 `<modid>:<kind>/<target id>`, so the same milestone has the same id after a
 rebuild. Kinds: `OBTAIN_ITEM` (with a count), `CRAFT_ITEM`, `VISIT_DIMENSION`,
 `ADVANCEMENT`, `USE_BLOCK`, `KILL_ENTITY`, `READ` (ticked off by hand).
@@ -44,32 +45,82 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   mod that take another's items (at least 2) are `REQUIRES`; at least 2
   uncommon tags both mods' recipes use are `SHARES_MATERIALS`. One edge per
   pair, strongest kind first, at most 3 edges leaving a mod;
-- ranks milestones (`MilestoneRanker`): dimensions, bosses and up to 5
-  advancements (challenges last), then items by reach, the number of the mod's
-  recipes using the item times the share of all its uses that are in this mod.
-  Ingots and plates that every mod uses sink; machines (blocks with a block
-  entity) and end products built from crafted parts get a bonus. Stonecutter
-  and shape variants (stairs, slabs, walls...) and recolouring recipes do not
-  count, colour variants fold together, and at most 2 items share a first or
-  last word. Up to 16 milestones per chapter;
+- ranks items (`MilestoneRanker`) by reach: the number of the mod's recipes
+  using the item times the share of all its uses that are in this mod. Ingots
+  and plates that every mod uses sink; machines (blocks with a block entity)
+  and end products built from crafted parts get a bonus. Stonecutter and shape
+  variants (stairs, slabs, walls...) and recolouring recipes do not count, and
+  colour variants fold together. An item with a score of at least 1 qualifies;
+- sizes the chapter by rule, with no fixed cap: every dimension, boss and
+  task or goal advancement of the mod, the square root of its number of
+  challenge advancements, and `ceil(2.5 * sqrt(q))` of its `q` qualifying
+  items (9 give 8, 100 give 25, 400 give 50), with at most `2 + n / 15` of the
+  `n` picked items sharing a first or last word. A chapter with fewer than 8
+  quests is topped up with lower-scored items. An item an advancement already
+  shows is left out;
 - links prerequisites: quest B needs quest A when A's item is in B's
   `RecipeChain`, and an advancement needs its nearest picked ancestor.
   `PrerequisiteGraph` breaks cycles and removes links implied by others
   (transitive reduction);
+- splits chapters of more than 20 quests into sections (`Sections`):
+  advancements by branch of the mod's advancement tree (a branch of more than
+  20 splits again one level deeper), items by the recipe type or machine that
+  makes them ("Crafting", "Pressing", "Gathering" when nothing makes them),
+  dimensions and bosses into "Exploration". Groups of fewer than 3 go to
+  "More"; groups still above 20 are cut in prerequisite order;
+- adds a how-to line (`GuideHowTo`): the best guide passages of the mod are
+  searched by the quest's title and id, and the first passage that names the
+  quest's subject gives up to two sentences around the mention. Its guide and
+  source page join the quest's sources;
+- links quests of different mods (`CrossLinks`, below);
 - places chapters on the map (`MapLayout`): a mod sits right of the mods it
   builds on; a chapter with a saved position keeps it.
 
+### Links between mods' quests
+
+`CrossLinks` links quest B to quest A of another mod when B's recipe chain asks
+for A's item by name: as a direct ingredient, or through a tag of at most 2
+members (any log satisfies `#minecraft:logs`, so wide tags never link).
+Links are soft: they show which quests of other mods help first and never lock
+a quest. To keep the graph readable:
+
+- items that more than 2% of all recipes take (and at least 20) never link;
+- a candidate whose item is in another candidate's chain is dropped, keeping
+  the nearest part;
+- a link already reached through one of B's prerequisites, or through a link
+  of one of them, is dropped;
+- at most 2 links into a quest, 3 from one chapter to another, and a fifth of a
+  chapter's quests (at least 3) leaving a chapter. Quests are visited
+  shallowest first, so the foundational links win the caps.
+
+Each pair of chapters joined by links gets a `REQUIRES` edge on the pack map,
+weighted by the link count and naming the items (a declared dependency keeps
+`ADDON_OF` and takes the concrete reason). Links are recomputed on every
+build and update; recipe chains are cached per build.
+
 ### Step B: LLM pass
 
-`ChapterWriter` sends the mod's candidates, its skeleton order and up to four
-guide passages (BM25, that mod only) and asks for 8 to 20 milestones as JSON.
+`ChapterWriter` rewrites a chapter one section per model call. Each call gets
+the section's skeleton quests in recipe order, up to 10 other candidates of the
+mod, and two kinds of retrieved knowledge:
+
+- up to four mod guide passages (BM25 over the notes written from each mod's
+  wiki, CurseForge page and mcmod.cn, that mod only), searched by the chapter,
+  section and quest titles, each with its source page;
+- `ModKnowledgeBase` documents for every quest target: what the game's
+  registries and recipes say about it (how it is made, what uses it, which tool
+  mines it), so mods without a guide still get grounded text.
+
+The model may reorder the quests, drop weak ones (keeping at least 60%) and add
+up to 3, and writes titles and 2 to 3 line descriptions as JSON.
 `QuestValidator` checks every target, icon and prerequisite against the
 registries and the world's dimensions and advancements. Unknown ids are
-dropped and listed back to the model for up to two correction rounds; with
-fewer than 8 valid quests the skeleton chapter stays. `QuestWriter` runs this
-on a background thread for every chapter still marked `skeleton`, one mod at a
-time, saving after each, so a large pack is written across sessions while the
-player plays.
+dropped and listed back for up to two correction rounds; a section that still
+fails keeps its skeleton quests. Prerequisites are resolved across the whole
+chapter and reduced again. `QuestWriter` runs this on a background thread for
+every chapter still marked `skeleton`, one mod at a time, saving after each,
+so a large pack is written across sessions while the player plays. The
+knowledge-base facts are read on the main thread before the worker starts.
 
 ### Triggers
 
@@ -80,6 +131,14 @@ and the edges touching them), or builds the whole graph when none exists. The
 pack is read on the main thread; building and saving run on a worker thread
 behind a progress toast.
 
+## Retrieval for `/aitutor`
+
+`TutorEngine` sends three mod guide passages and three `ModKnowledgeBase`
+documents that match the question as evidence, and gives the model two search
+tools: `search_mod_guides` and `search_game_knowledge`. The knowledge base is
+built from the client level on first use and dropped when the server sends new
+recipes.
+
 ## Progress
 
 `ProgressTracker` checks once a second: inventory counts (`OBTAIN_ITEM`),
@@ -87,7 +146,17 @@ behind a progress toast.
 changes (`VISIT_DIMENSION`), and crafted items, used blocks and killed
 creatures from `ActivityRecorder` and the client crafting event
 (`CRAFT_ITEM`, `USE_BLOCK`, `KILL_ENTITY`). `ProgressEvaluator` decides what
-completed; a quest is available once its prerequisites are done.
+completed; a quest is available once its prerequisites in its own chapter are
+done. Links to other mods' quests never lock a quest.
+
+## Quest screen
+
+`QuestScreen` shows one section of a chapter at a time (`<` and `>` page
+through them), laid out in columns by prerequisite depth. Quests the section
+needs from other sections, and linked quests of other mods (blue), are drawn
+as faded nodes in a column to the left; clicking one opens its chapter and
+section. The detail panel lists the recommended quests of other mods and the
+quests of other mods that use this one.
 
 ## Mod guides
 

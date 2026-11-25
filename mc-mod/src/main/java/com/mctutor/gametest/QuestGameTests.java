@@ -8,6 +8,8 @@ import com.mctutor.quest.LivePackInputs;
 import com.mctutor.quest.LiveRegistry;
 import com.mctutor.quest.ModEdge;
 import com.mctutor.quest.PackInputs;
+import com.mctutor.quest.PrerequisiteGraph;
+import com.mctutor.quest.Quest;
 import com.mctutor.quest.QuestGraph;
 import com.mctutor.quest.QuestStore;
 import com.mctutor.quest.QuestUpdater;
@@ -190,5 +192,117 @@ public final class QuestGameTests
         built.chapter("create").ifPresent(create -> helper.assertTrue(create.quests().size() > 16,
                 "Create has only " + create.quests().size() + " quests"));
         helper.succeed();
+    }
+
+    /**
+     * The chapters read like a quest book: no quest needs one of a later section; in Create and
+     * Farmer's Delight almost every quest is linked, sections are several columns deep, a quest
+     * with a follower names it in a "Next:" line, and most quests carry a mod guide passage.
+     */
+    @GameTest(template = KnowledgeGameTests.FLOOR, batch = "quests")
+    public static void chaptersConnectAndFlowForward(GameTestHelper helper)
+    {
+        QuestGraph built = graph(helper);
+        StringBuilder report = new StringBuilder("Chapter shape:");
+        List<String> failures = new ArrayList<>();
+        for (Chapter chapter : built.chapters())
+        {
+            List<Chapter.Section> views = chapter.views();
+            Map<String, Integer> sectionOf = new HashMap<>();
+            for (int i = 0; i < views.size(); i++)
+            {
+                for (String id : views.get(i).quests())
+                {
+                    sectionOf.put(id, i);
+                }
+            }
+            for (Quest q : chapter.quests())
+            {
+                for (String pre : q.prerequisites())
+                {
+                    check(failures, sectionOf.get(pre) <= sectionOf.get(q.id()), chapter.modId() + ": " + q.id()
+                            + " (section " + sectionOf.get(q.id()) + ") needs " + pre + " from later section " + sectionOf.get(pre));
+                }
+            }
+            Map<String, List<Quest>> dependents = new HashMap<>();
+            chapter.quests().forEach(q -> q.prerequisites().forEach(p -> dependents.computeIfAbsent(p, k -> new ArrayList<>()).add(q)));
+            long isolated = chapter.quests().stream().filter(q -> q.prerequisites().isEmpty() && !dependents.containsKey(q.id())).count();
+            long guided = chapter.quests().stream().filter(q -> q.sources().stream().anyMatch(s -> s.startsWith("guide:"))).count();
+            report.append("\n  ").append(chapter.modId()).append(": ").append(chapter.quests().size()).append(" quests, ")
+                    .append(isolated).append(" isolated, ").append(guided).append(" with a guide passage; columns per section ");
+            List<String> columns = new ArrayList<>();
+            boolean strict = chapter.modId().equals("create") || chapter.modId().equals("farmersdelight");
+            for (Chapter.Section view : views)
+            {
+                List<Quest> quests = view.quests().stream().map(id -> chapter.quest(id).orElseThrow()).toList();
+                int depth = PrerequisiteGraph.depths(quests).values().stream().max(Integer::compare).orElse(0) + 1;
+                columns.add(view.name() + "=" + depth + "/" + quests.size());
+                if (strict && quests.size() >= 6)
+                {
+                    check(failures, depth >= 3, chapter.modId() + " section " + view.name() + " is only " + depth
+                            + " columns deep for " + quests.size() + " quests");
+                }
+            }
+            report.append(columns);
+            if (strict)
+            {
+                // An item made only by a machine comes after the quest that provides the machine.
+                SkeletonBuilder builder = new SkeletonBuilder(inputs, com.mctutor.quest.GuideHowTo.Search.NONE);
+                Map<String, String> provider = new HashMap<>();
+                chapter.quests().stream().filter(q -> q.kind().targetsItem()).forEach(q -> provider.put(q.target().id(), q.id()));
+                chapter.quests().stream().filter(q -> q.kind() == com.mctutor.quest.QuestKind.ADVANCEMENT)
+                        .forEach(q -> provider.putIfAbsent(q.icon(), q.id()));
+                for (Quest q : chapter.quests())
+                {
+                    if (!q.kind().targetsItem())
+                    {
+                        continue;
+                    }
+                    for (String station : builder.stationsFor(q.target().id()))
+                    {
+                        String needed = provider.get(station);
+                        check(failures, needed == null || ancestors(chapter, q.id()).contains(needed),
+                                q.id() + " is made in " + station + " but does not come after " + needed);
+                    }
+                }
+                check(failures, isolated * 10 <= chapter.quests().size(), chapter.modId() + " has " + isolated
+                        + " of " + chapter.quests().size() + " quests with no prerequisite and no follower");
+                check(failures, guided * 2 >= chapter.quests().size(), chapter.modId() + " has only " + guided
+                        + " of " + chapter.quests().size() + " quests with a guide passage");
+                for (Quest q : chapter.quests())
+                {
+                    List<Quest> next = dependents.getOrDefault(q.id(), List.of());
+                    if (!next.isEmpty())
+                    {
+                        String line = q.description().lines().filter(l -> l.startsWith("Next:")).findFirst().orElse("");
+                        check(failures, next.stream().anyMatch(n -> line.contains(n.title())),
+                                q.id() + " unlocks " + next.get(0).title() + " but its Next line is \"" + line + "\"");
+                    }
+                }
+            }
+        }
+        LOGGER.info(report.toString());
+        helper.assertTrue(failures.isEmpty(), failures.size() + " problems: " + String.join("; ", failures.stream().limit(12).toList()));
+        helper.succeed();
+    }
+
+    /** Every quest {@code id} needs, directly or through other prerequisites. */
+    private static Set<String> ancestors(Chapter chapter, String id)
+    {
+        Set<String> out = new java.util.HashSet<>();
+        java.util.ArrayDeque<String> todo = new java.util.ArrayDeque<>(List.of(id));
+        while (!todo.isEmpty())
+        {
+            chapter.quest(todo.pop()).ifPresent(q -> q.prerequisites().stream().filter(out::add).forEach(todo::push));
+        }
+        return out;
+    }
+
+    private static void check(List<String> failures, boolean ok, String problem)
+    {
+        if (!ok)
+        {
+            failures.add(problem);
+        }
     }
 }

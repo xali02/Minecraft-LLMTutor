@@ -10,16 +10,20 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Splits a large chapter into views a player can read. Advancements group by their branch of the
- * mod's advancement tree (the advancement just below the root); items group by the machine or
- * recipe type that makes them ("Pressing", "Crafting"), or "Gathering" when nothing makes them;
- * dimensions and bosses form "Exploration". Groups below {@link #SECTION_MIN} merge into
- * {@link Chapter#MORE}; groups above {@link #SECTION_MAX} are cut in prerequisite order.
+ * Splits a large chapter into views a player can read, each a line of progress. Advancements
+ * group by their branch of the mod's advancement tree (the advancement just below the root);
+ * dimensions and bosses form "Exploration". An item joins the section of the quest it follows
+ * first (its station, else the first part of its recipe chain), so a machine's page also holds
+ * what the machine makes and what is made from that; an item that follows nothing groups by the
+ * recipe type that makes it ("Crafting"), or "Gathering" when nothing makes it. Groups below
+ * {@link #SECTION_MIN} merge into {@link Chapter#MORE}; then {@link #flowForward} orders the
+ * sections and cuts those above {@link #SECTION_MAX}.
  */
 public final class Sections
 {
     public static final int SECTION_MIN = 3;
     public static final int SECTION_MAX = 20;
+    static final String STARTED = "Getting started";
 
     private Sections()
     {
@@ -34,20 +38,27 @@ public final class Sections
         }
         Map<String, PackInputs.AdvancementInfo> advancements = new HashMap<>();
         inputs.advancements().forEach(a -> advancements.put(a.id(), a));
+        Map<String, String> groupOf = new HashMap<>();
+        List<Quest> advancementQuests = quests.stream().filter(q -> q.kind() == QuestKind.ADVANCEMENT).toList();
+        advancementGroups(advancementQuests, advancements).forEach((name, ids) -> ids.forEach(id -> groupOf.put(id, name)));
+        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
+        List<Quest> byDepth = new ArrayList<>(quests);
+        byDepth.sort(Comparator.comparing(q -> depth.getOrDefault(q.id(), 0)));
+        for (Quest quest : byDepth)
+        {
+            if (groupOf.containsKey(quest.id()))
+            {
+                continue;
+            }
+            String group = quest.kind().targetsItem() ? quest.prerequisites().stream().map(groupOf::get)
+                    .filter(java.util.Objects::nonNull).findFirst().orElse(null) : null;
+            groupOf.put(quest.id(), group != null ? group : groupOf(quest, advancements, stats));
+        }
         Map<String, List<String>> groups = new LinkedHashMap<>();
-        List<Quest> advancementQuests = new ArrayList<>();
         for (Quest quest : quests)
         {
-            if (quest.kind() == QuestKind.ADVANCEMENT)
-            {
-                advancementQuests.add(quest);
-            }
-            else
-            {
-                groups.computeIfAbsent(groupOf(quest, advancements, stats), k -> new ArrayList<>()).add(quest.id());
-            }
+            groups.computeIfAbsent(groupOf.get(quest.id()), k -> new ArrayList<>()).add(quest.id());
         }
-        groups.putAll(advancementGroups(advancementQuests, advancements));
         List<String> more = new ArrayList<>();
         List<Chapter.Section> out = new ArrayList<>();
         for (Map.Entry<String, List<String>> group : groups.entrySet())
@@ -63,15 +74,28 @@ public final class Sections
         }
         if (!more.isEmpty())
         {
-            out.add(new Chapter.Section(Chapter.MORE, more));
+            // The chapter's first quests (the advancement root) are too few for a section of their own.
+            boolean start = more.stream().anyMatch(id -> STARTED.equals(groupOf.get(id)));
+            out.add(new Chapter.Section(start ? STARTED : Chapter.MORE, more));
         }
-        return flowForward(out, quests);
+        List<Chapter.Section> ordered = new ArrayList<>(flowForward(out, quests));
+        for (int i = 1; i < ordered.size(); i++)
+        {
+            // Only the first page is the start; a later one holding the root's leftovers is "More".
+            Chapter.Section section = ordered.get(i);
+            if (section.name().startsWith(STARTED))
+            {
+                ordered.set(i, new Chapter.Section(Chapter.MORE + section.name().substring(STARTED.length()), section.quests(),
+                        section.intro()));
+            }
+        }
+        return ordered;
     }
 
     /**
      * Sections in the order a player meets them, with no quest needing one of a later section:
-     * sections are sorted by the shallowest prerequisite depth of their quests (then the mean
-     * depth), a prerequisite found in a later section moves into the earliest section that
+     * quests no section lists form a {@link Chapter#MORE} section, sections come after the sections
+     * they need ({@link #topological}), a prerequisite found in a later section moves into the earliest section that
      * needs it, and a section above {@link #SECTION_MAX} is cut in depth order, so its first part
      * holds what its second part needs. Empty sections are dropped.
      */
@@ -83,9 +107,14 @@ public final class Sections
         }
         Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
         List<Chapter.Section> ordered = new ArrayList<>(sections);
-        ordered.sort(Comparator.comparingDouble((Chapter.Section sec) -> sec.quests().stream()
-                        .mapToInt(id -> depth.getOrDefault(id, 0)).min().orElse(Integer.MAX_VALUE))
-                .thenComparingDouble(sec -> sec.quests().stream().mapToInt(id -> depth.getOrDefault(id, 0)).average().orElse(0)));
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        sections.forEach(sec -> listed.addAll(sec.quests()));
+        List<String> unlisted = quests.stream().map(Quest::id).filter(id -> !listed.contains(id)).toList();
+        if (!unlisted.isEmpty())
+        {
+            ordered.add(new Chapter.Section(Chapter.MORE, unlisted));
+        }
+        ordered = topological(ordered, quests, depth);
         Map<String, Integer> sectionOf = new HashMap<>();
         for (int i = 0; i < ordered.size(); i++)
         {
@@ -146,6 +175,65 @@ public final class Sections
             }
         }
         return uniqueNames(out);
+    }
+
+    /**
+     * Sections ordered so that, where possible, every section comes after the sections whose
+     * quests it needs; among the sections that are ready, the one with the shallowest mean depth
+     * goes first. Sections that need each other (a cycle) are taken by mean depth.
+     */
+    static List<Chapter.Section> topological(List<Chapter.Section> sections, List<Quest> quests, Map<String, Integer> depth)
+    {
+        Map<String, Integer> origin = new HashMap<>();
+        for (int i = 0; i < sections.size(); i++)
+        {
+            for (String id : sections.get(i).quests())
+            {
+                origin.putIfAbsent(id, i);
+            }
+        }
+        List<java.util.Set<Integer>> needs = new ArrayList<>();
+        double[] mean = new double[sections.size()];
+        for (int i = 0; i < sections.size(); i++)
+        {
+            needs.add(new java.util.HashSet<>());
+            mean[i] = sections.get(i).quests().stream().mapToInt(id -> depth.getOrDefault(id, 0)).average().orElse(Double.MAX_VALUE);
+        }
+        for (Quest q : quests)
+        {
+            Integer here = origin.get(q.id());
+            for (String pre : q.prerequisites())
+            {
+                Integer there = origin.get(pre);
+                if (here != null && there != null && !here.equals(there))
+                {
+                    needs.get(here).add(there);
+                }
+            }
+        }
+        List<Chapter.Section> out = new ArrayList<>();
+        java.util.Set<Integer> placed = new java.util.HashSet<>();
+        while (placed.size() < sections.size())
+        {
+            int best = -1;
+            boolean bestReady = false;
+            for (int i = 0; i < sections.size(); i++)
+            {
+                if (placed.contains(i))
+                {
+                    continue;
+                }
+                boolean ready = placed.containsAll(needs.get(i));
+                if (best < 0 || ready && !bestReady || ready == bestReady && mean[i] < mean[best])
+                {
+                    best = i;
+                    bestReady = ready;
+                }
+            }
+            placed.add(best);
+            out.add(sections.get(best));
+        }
+        return out;
     }
 
     private static List<Chapter.Section> uniqueNames(List<Chapter.Section> sections)

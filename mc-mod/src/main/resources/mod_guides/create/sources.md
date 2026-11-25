@@ -31,3 +31,8 @@
 - https://www.mcmod.cn/item/608120.html
 - https://www.mcmod.cn/item/608197.html
 - https://www.mcmod.cn/item/608098.html
+- https://wiki.createmod.net/users/cc-tweaked-integration/logistics/packager
+- https://wiki.createmod.net/users/cc-tweaked-integration/logistics/package-frogport
+- https://wiki.createmod.net/users/cc-tweaked-integration/logistics/postbox
+- https://wiki.createmod.net/users/cc-tweaked-integration/logistics/stock-ticker
+- https://wiki.createmod.net/users/cc-tweaked-integration/logistics/table-cloth

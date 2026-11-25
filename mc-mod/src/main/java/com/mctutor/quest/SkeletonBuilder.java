@@ -208,7 +208,7 @@ public final class SkeletonBuilder
      * <ul>
      * <li>for an advancement, its nearest picked ancestor in the advancement tree;</li>
      * <li>the providers of items in B's recipe chain (for an advancement, the chain of the item it
-     * shows), so a shaft needs the "Andesite Alloy" advancement;</li>
+     * shows, except for the root), so a shaft needs the "Andesite Alloy" advancement;</li>
      * <li>the providers of the station that makes B's item (a sheet made by pressing needs the
      * mechanical press), unless the item can also be crafted by hand.</li>
      * </ul>
@@ -231,13 +231,18 @@ public final class SkeletonBuilder
         }
         for (MilestoneRanker.Candidate c : picked)
         {
-            if (c.kind() == QuestKind.ADVANCEMENT && c.icon() != null && !ubiquitous(c.icon()))
+            // An advancement provides the item it shows only when that is the mod's own item: a
+            // compacting advancement that shows an iron block does not make iron blocks.
+            if (c.kind() == QuestKind.ADVANCEMENT && c.icon() != null && PackInputs.namespace(c.icon()).equals(modId)
+                    && !ubiquitous(c.icon()))
             {
                 providers.putIfAbsent(c.icon(), c.questId(modId));
             }
         }
         Map<String, String> parents = new HashMap<>();
         inputs.advancements().forEach(a -> parents.put(a.id(), a.parent()));
+        Map<String, String> advancementOf = new HashMap<>();
+        advancementQuest.forEach((adv, quest) -> advancementOf.put(quest, adv));
 
         Map<String, Set<String>> prerequisites = new LinkedHashMap<>();
         for (MilestoneRanker.Candidate c : picked)
@@ -261,7 +266,8 @@ public final class SkeletonBuilder
                     }
                     at = parents.get(at);
                 }
-                if (c.icon() != null && self.equals(providers.get(c.icon())))
+                // The root starts the chapter: its icon is a logo, not something it asks for.
+                if (parents.get(c.target()) != null && c.icon() != null && self.equals(providers.get(c.icon())))
                 {
                     item = c.icon();
                 }
@@ -279,7 +285,9 @@ public final class SkeletonBuilder
                 for (String part : chainItems(item))
                 {
                     String quest = providers.get(part);
-                    if (quest != null)
+                    // An advancement never waits for one further down its own branch.
+                    if (quest != null && !(c.kind() == QuestKind.ADVANCEMENT && advancementOf.containsKey(quest)
+                            && descends(advancementOf.get(quest), c.target(), parents)))
                     {
                         deps.add(quest);
                     }
@@ -305,6 +313,21 @@ public final class SkeletonBuilder
                     reduced.getOrDefault(id, List.of()), c.sources()));
         }
         return new TutorialText(this).write(modId, quests, leads);
+    }
+
+    /** Whether advancement {@code id} is below {@code ancestor} in the advancement tree. */
+    static boolean descends(String id, String ancestor, Map<String, String> parents)
+    {
+        String at = parents.get(id);
+        for (int guard = 0; at != null && guard < 64; guard++)
+        {
+            if (at.equals(ancestor))
+            {
+                return true;
+            }
+            at = parents.get(at);
+        }
+        return false;
     }
 
     private final Map<String, Set<String>> chains = new HashMap<>();

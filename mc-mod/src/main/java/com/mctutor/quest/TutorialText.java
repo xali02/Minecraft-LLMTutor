@@ -72,7 +72,8 @@ public final class TutorialText
                 }
             }
             List<String> sources = new ArrayList<>(q.sources());
-            GuideHowTo.Note note = GuideHowTo.find(builder.guides(), modId, q);
+            List<String> aliases = q.kind() == QuestKind.ADVANCEMENT ? aliases(modId, q, lead) : List.of();
+            GuideHowTo.Note note = GuideHowTo.find(builder.guides(), modId, q, aliases);
             if (note != null)
             {
                 lines.add("Guide: " + note.text());
@@ -84,6 +85,26 @@ public final class TutorialText
                 lines.add("Next: " + next);
             }
             out.add(q.withText(q.title(), String.join("\n", lines), sources));
+        }
+        return out;
+    }
+
+    /**
+     * Other names of an advancement's subject for the guide search: the item it shows and the
+     * mod's items its description names ("launched by a Weighted Ejector").
+     */
+    private List<String> aliases(String modId, Quest q, String lead)
+    {
+        List<String> out = new ArrayList<>();
+        out.add(name(q.icon()));
+        String text = lead.toLowerCase(java.util.Locale.ROOT);
+        for (PackInputs.ItemInfo info : builder.inputs().items())
+        {
+            String n = info.name().toLowerCase(java.util.Locale.ROOT);
+            if (info.modId().equals(modId) && n.length() >= 5 && text.contains(n) && !out.contains(info.name()))
+            {
+                out.add(info.name());
+            }
         }
         return out;
     }
@@ -159,7 +180,8 @@ public final class TutorialText
         for (String result : made)
         {
             String family = MilestoneRanker.variantKey(result);
-            if (MilestoneRanker.decorative(result) || family.equals(MilestoneRanker.variantKey(item)) || !families.add(family))
+            if (MilestoneRanker.decorative(result) || family.equals(MilestoneRanker.variantKey(item)) || recoloured(item, result)
+                    || !families.add(family))
             {
                 continue;
             }
@@ -170,6 +192,15 @@ public final class TutorialText
             }
         }
         return uses.isEmpty() ? null : "use it to make " + list(uses) + ".";
+    }
+
+    /** A dyed copy of the item (a black valve handle from a copper one) is not a use worth naming. */
+    static boolean recoloured(String item, String result)
+    {
+        String[] a = PackInputs.path(item).split("_");
+        String[] b = PackInputs.path(result).split("_");
+        String bare = PackInputs.path(MilestoneRanker.variantKey(result));
+        return a[a.length - 1].equals(b[b.length - 1]) && !bare.equals(PackInputs.path(result));
     }
 
     /** Intros for {@code sections} from the guide passages that best match each one; a passage is used once. */

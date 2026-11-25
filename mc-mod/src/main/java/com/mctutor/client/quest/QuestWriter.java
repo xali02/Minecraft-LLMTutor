@@ -70,7 +70,7 @@ public final class QuestWriter
         for (String modId : mods)
         {
             graph.chapter(modId).filter(c -> Chapter.SKELETON.equals(c.author())).ifPresent(chapter ->
-                    jobs.put(modId, new Job(chapter, builder.candidates(modId), knowledge(mc, chapter, builder.candidates(modId)))));
+                    jobs.put(modId, new Job(chapter, builder.candidates(modId), knowledge(mc, chapter, builder.candidates(modId), builder))));
         }
         if (jobs.isEmpty())
         {
@@ -130,9 +130,13 @@ public final class QuestWriter
      * every quest and candidate target, read here on the main thread because building the
      * knowledge base reads the level's recipes.
      */
-    private static ChapterWriter.Knowledge knowledge(Minecraft mc, Chapter chapter, List<MilestoneRanker.Candidate> candidates)
+    private static ChapterWriter.Knowledge knowledge(Minecraft mc, Chapter chapter, List<MilestoneRanker.Candidate> candidates,
+                                                     SkeletonBuilder builder)
     {
         Map<String, String> facts = new java.util.HashMap<>();
+        Map<String, String> stations = new java.util.HashMap<>();
+        Map<String, String> names = new java.util.HashMap<>();
+        builder.inputs().items().forEach(i -> names.put(i.id(), i.name()));
         List<String> targets = new ArrayList<>();
         chapter.quests().forEach(q -> targets.add(q.target().id()));
         candidates.stream().limit(20).forEach(c -> targets.add(c.target()));
@@ -146,6 +150,11 @@ public final class QuestWriter
             if (text.length() > 0)
             {
                 facts.put(target, text.length() > FACT_CHARS ? text.substring(0, FACT_CHARS) + "..." : text.toString());
+            }
+            List<String> machine = builder.stationsFor(target);
+            if (!machine.isEmpty())
+            {
+                stations.put(target, String.join(", ", machine.stream().map(m -> names.getOrDefault(m, m) + " (" + m + ")").toList()));
             }
         }
         String modId = chapter.modId();
@@ -168,6 +177,12 @@ public final class QuestWriter
             public String facts(String targetId)
             {
                 return facts.getOrDefault(targetId, "");
+            }
+
+            @Override
+            public String station(String targetId)
+            {
+                return stations.getOrDefault(targetId, "");
             }
         };
     }

@@ -48,6 +48,12 @@ public final class ChapterWriter
         /** The game's facts about a quest's target id, or an empty string. */
         String facts(String targetId);
 
+        /** The machine that makes a quest's item ("Mechanical Press (create:mechanical_press)"), or an empty string. */
+        default String station(String targetId)
+        {
+            return "";
+        }
+
         Knowledge NONE = new Knowledge()
         {
             @Override
@@ -81,8 +87,11 @@ public final class ChapterWriter
                 game's facts. Keep the quests a new player should do, in the order they get them;
                 you may drop weak ones and add a few candidates. Every id must be one given or a
                 real id of this mod. Write each title in at most 5 words and each description in
-                2 or 3 short lines saying what it is for and how to get it, from the guide
-                passages and facts. Answer with JSON only:
+                3 to 5 short lines, like a tutorial quest book: why the player wants it (what
+                it is for, what it unlocks next), how to get it (the machine and ingredients),
+                and one practical tip from the guide passages and facts. Each quest lists the
+                quests it unlocks and the machine that makes it; name them in the text so the
+                player knows why they came here and where to go next. Answer with JSON only:
                 {"title": "chapter title", "summary": "one or two sentences about the mod",
                  "quests": [{"kind": "OBTAIN_ITEM|CRAFT_ITEM|VISIT_DIMENSION|ADVANCEMENT|KILL_ENTITY|USE_BLOCK",
                              "target": "<id>", "count": 1, "title": "...", "description": "...",
@@ -93,6 +102,11 @@ public final class ChapterWriter
     public static String userPrompt(Chapter skeleton, Chapter.Section section, List<Quest> quests,
                                     List<MilestoneRanker.Candidate> extra, Knowledge knowledge)
     {
+        Map<String, List<String>> unlocks = new LinkedHashMap<>();
+        for (Quest q : skeleton.quests())
+        {
+            q.prerequisites().forEach(p -> unlocks.computeIfAbsent(p, k -> new ArrayList<>()).add(q.title()));
+        }
         StringBuilder out = new StringBuilder();
         out.append("Mod: ").append(skeleton.title()).append(" (").append(skeleton.modId()).append(")\n");
         out.append("Section: ").append(section.name()).append(" (").append(quests.size()).append(" quests; keep at least ")
@@ -105,6 +119,16 @@ public final class ChapterWriter
                 out.append(" after ").append(q.prerequisites().stream().map(p -> p.substring(p.indexOf('/') + 1)).toList());
             }
             out.append(": ").append(q.description().replace('\n', ' ')).append('\n');
+            List<String> next = unlocks.getOrDefault(q.id(), List.of());
+            if (!next.isEmpty())
+            {
+                out.append("  unlocks: ").append(String.join(", ", next)).append('\n');
+            }
+            String station = knowledge.station(q.target().id());
+            if (!station.isBlank())
+            {
+                out.append("  station: ").append(station).append('\n');
+            }
             String facts = knowledge.facts(q.target().id());
             if (!facts.isBlank())
             {

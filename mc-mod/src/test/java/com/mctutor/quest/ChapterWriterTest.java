@@ -183,6 +183,12 @@ class ChapterWriterTest
             {
                 return targetId.equals("gears:alloy") ? "ingredient in 4 recipes" : "";
             }
+
+            @Override
+            public String station(String targetId)
+            {
+                return targetId.equals("gears:alloy") ? "Press (gears:press)" : "";
+            }
         };
         Chapter.Section section = s.skeleton().views().get(0);
         List<Quest> quests = section.quests().stream().map(id -> s.skeleton().quest(id).orElseThrow()).toList();
@@ -192,6 +198,10 @@ class ChapterWriterTest
         assertTrue(prompt.contains("Turn the crank."), prompt);
         assertTrue(prompt.contains("gears:cog \"Cog\" after [gears:shaft]"), prompt);
         assertTrue(prompt.contains("keep at least"), prompt);
+        // Why and what next: the shaft needs the alloy, so the alloy unlocks the shaft.
+        assertTrue(prompt.contains("  unlocks: Shaft"), prompt);
+        assertTrue(prompt.contains("  station: Press (gears:press)"), prompt);
+        assertTrue(ChapterWriter.systemPrompt().contains("what it unlocks next"));
     }
 
     @Test

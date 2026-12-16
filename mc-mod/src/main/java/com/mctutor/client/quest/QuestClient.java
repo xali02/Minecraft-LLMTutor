@@ -311,6 +311,18 @@ public final class QuestClient
         return fresh;
     }
 
+    /** Records a finished sub-task of a checklist quest; saves when it is new. */
+    public static boolean completeTask(String questId, String taskId)
+    {
+        boolean fresh = progress.completeTask(questId, taskId, System.currentTimeMillis());
+        if (fresh)
+        {
+            saveProgress();
+            changed();
+        }
+        return fresh;
+    }
+
     public static void reset(Quest quest)
     {
         if (progress.reset(quest.id()))

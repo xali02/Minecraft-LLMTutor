@@ -25,25 +25,33 @@ public record Chapter(String modId, String title, String summary, String icon, G
     /**
      * A named group of quests shown together.
      *
-     * @param intro a few sentences from the mod guides on what the section is about; empty when none fits
+     * @param intro a few sentences on what the section is about (for a tutorial lesson, the concept it
+     *              teaches); empty when none fits
+     * @param goal  for a tutorial lesson, what the player can do by the end of it; empty otherwise
      */
-    public record Section(String name, List<String> quests, String intro)
+    public record Section(String name, List<String> quests, String intro, String goal)
     {
         public Section
         {
             name = name == null || name.isBlank() ? MORE : name;
             quests = quests == null ? List.of() : List.copyOf(quests);
             intro = intro == null ? "" : intro;
+            goal = goal == null ? "" : goal;
+        }
+
+        public Section(String name, List<String> quests, String intro)
+        {
+            this(name, quests, intro, "");
         }
 
         public Section(String name, List<String> quests)
         {
-            this(name, quests, "");
+            this(name, quests, "", "");
         }
 
         public Section withIntro(String text)
         {
-            return new Section(name, quests, text);
+            return new Section(name, quests, text, goal);
         }
     }
 
@@ -84,7 +92,7 @@ public record Chapter(String modId, String title, String summary, String icon, G
             List<String> kept = section.quests().stream().filter(ids::contains).filter(placed::add).toList();
             if (!kept.isEmpty())
             {
-                out.add(new Section(section.name(), kept, section.intro()));
+                out.add(new Section(section.name(), kept, section.intro(), section.goal()));
             }
         }
         List<String> rest = quests.stream().map(Quest::id).filter(id -> !placed.contains(id)).toList();
@@ -106,7 +114,7 @@ public record Chapter(String modId, String title, String summary, String icon, G
             {
                 List<String> merged = new ArrayList<>(out.get(more).quests());
                 merged.addAll(rest);
-                out.set(more, new Section(MORE, merged, out.get(more).intro()));
+                out.set(more, new Section(MORE, merged, out.get(more).intro(), out.get(more).goal()));
             }
         }
         return out.size() <= 1 ? List.of() : List.copyOf(out);

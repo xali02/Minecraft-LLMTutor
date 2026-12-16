@@ -104,9 +104,12 @@ minecraft {
         gameTestServer {
             property 'forge.enabledGameTestNamespaces', mod_id
             // The live tutorial trial asks the model only when given mod ids: -Pmctutor.trial=<modid>[,<modid>...]
-            def trial = project.findProperty('mctutor.trial')
-            if (trial) {
-                property 'mctutor.trial', trial.toString()
+            // (-Pmctutor.trial.dry=true writes the prompts without calling it).
+            ['mctutor.trial', 'mctutor.trial.dry'].each { name ->
+                def value = project.findProperty(name)
+                if (value) {
+                    property name, value.toString()
+                }
             }
         }
 

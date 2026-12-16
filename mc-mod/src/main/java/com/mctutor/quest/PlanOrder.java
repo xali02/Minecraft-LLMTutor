@@ -20,7 +20,7 @@ import java.util.Set;
  * to the next lesson (in the last lesson the milestone flag is dropped instead). A lesson keeps
  * at most one milestone, a core step.</li>
  * </ol>
- * Lessons left without steps are dropped. Cycles in the needs are broken in the model's order.
+ * A page to read becomes a reference step. Lessons left without steps are dropped.
  */
 public final class PlanOrder
 {
@@ -49,7 +49,8 @@ public final class PlanOrder
             {
                 if (seen.add(step.questId(plan.modId())))
                 {
-                    steps.add(step);
+                    // A page to read has nothing to check, so it never locks what follows.
+                    steps.add(step.kind() == QuestKind.READ && step.role().locks() ? step.withRole(QuestRole.REFERENCE) : step);
                     lesson.add(l);
                 }
             }

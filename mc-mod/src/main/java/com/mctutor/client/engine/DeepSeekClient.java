@@ -202,6 +202,27 @@ public final class DeepSeekClient
         return array;
     }
 
+    /** ": <message>" from an error body ({@code {"error": {"message": ...}}}), or nothing. */
+    static String errorMessage(String body)
+    {
+        try
+        {
+            JsonObject root = com.google.gson.JsonParser.parseString(body == null ? "" : body).getAsJsonObject();
+            JsonElement error = root.get("error");
+            JsonElement message = error != null && error.isJsonObject() ? error.getAsJsonObject().get("message") : null;
+            if (message != null && message.isJsonPrimitive())
+            {
+                String text = message.getAsString().strip();
+                return ": " + (text.length() > 200 ? text.substring(0, 200) : text);
+            }
+        }
+        catch (RuntimeException ignored)
+        {
+            // not JSON: the status says enough
+        }
+        return "";
+    }
+
     private static LlmTurn parseResponse(HttpResponse<String> response)
     {
         int status = response.statusCode();
@@ -209,7 +230,7 @@ public final class DeepSeekClient
 
         if (status < 200 || status >= 300)
         {
-            throw new DeepSeekException("DeepSeek returned HTTP " + status);
+            throw new DeepSeekException("DeepSeek returned HTTP " + status + errorMessage(body));
         }
 
         try

@@ -114,7 +114,7 @@ public final class SkeletonBuilder
         return out;
     }
 
-    /** Every candidate milestone of {@code modId}, for the LLM pass to choose from. */
+    /** Every candidate milestone of {@code modId}, ranked, for the chapter to pick from. */
     public List<MilestoneRanker.Candidate> candidates(String modId)
     {
         return MilestoneRanker.candidates(inputs, stats, modId, mentioned(modId));

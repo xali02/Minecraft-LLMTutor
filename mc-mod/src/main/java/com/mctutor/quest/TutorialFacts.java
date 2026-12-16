@@ -6,6 +6,7 @@ import com.mctutor.client.knowledge.RecipeRecord;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -159,11 +160,14 @@ public final class TutorialFacts
             ids.addAll(stations);
         }
 
-        // Items, best first, then machines, stations and draft items not ranked high enough.
+        // Items, best first, then machines (one per colour or wood family), stations and draft items not ranked high enough.
         List<String> listed = new ArrayList<>();
         builder.candidates(modId).stream().filter(c -> c.kind().targetsItem()).limit(ITEMS).forEach(c -> listed.add(c.target()));
+        Set<String> families = new HashSet<>();
+        listed.forEach(id -> families.add(MilestoneRanker.variantKey(id)));
         own.stream().filter(PackInputs.ItemInfo::machine).map(PackInputs.ItemInfo::id).filter(id -> !listed.contains(id))
-                .filter(id -> !MilestoneRanker.decorative(id)).limit(MACHINES).forEach(listed::add);
+                .filter(id -> !MilestoneRanker.decorative(id)).filter(id -> families.add(MilestoneRanker.variantKey(id)))
+                .limit(MACHINES).forEach(listed::add);
         types.keySet().forEach(t -> builder.stations().of(t).stream()
                 .filter(s -> PackInputs.namespace(s).equals(modId) && !listed.contains(s)).forEach(listed::add));
         if (draft != null)
@@ -237,7 +241,7 @@ public final class TutorialFacts
                             tags.add(ingredient.id());
                         }
                     }
-                    how.add(recipe.type() + " from " + String.join(", ", parts));
+                    how.add(parts.isEmpty() ? recipe.type() : recipe.type() + " from " + String.join(", ", parts));
                 }
                 out.append("; ").append(String.join(" | ", how));
             }

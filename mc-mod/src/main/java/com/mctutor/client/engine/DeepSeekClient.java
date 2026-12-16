@@ -34,11 +34,25 @@ public final class DeepSeekClient
             .create();
 
     private final EngineConfig config;
+    private final int maxTokens;
+    private final boolean jsonAnswers;
     private final HttpClient httpClient;
 
     public DeepSeekClient(EngineConfig config)
     {
+        this(config, 0, false);
+    }
+
+    /**
+     * @param maxTokens   the most tokens an answer may have; 0 for the API's default
+     * @param jsonAnswers ask for a JSON object answer ({@code response_format: json_object}); the
+     *                    prompt must then mention JSON
+     */
+    public DeepSeekClient(EngineConfig config, int maxTokens, boolean jsonAnswers)
+    {
         this.config = Objects.requireNonNull(config, "config");
+        this.maxTokens = maxTokens;
+        this.jsonAnswers = jsonAnswers;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -94,11 +108,37 @@ public final class DeepSeekClient
                 });
     }
 
+    /**
+     * One answer to a plain conversation without tools: the system prompt, then user and assistant
+     * turns alternating, a user turn first. Waits at most {@code wait}.
+     */
+    public String chat(String system, List<String> turns, java.time.Duration wait) throws Exception
+    {
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(ChatMessage.system(system));
+        for (int i = 0; i < turns.size(); i++)
+        {
+            messages.add(i % 2 == 0 ? ChatMessage.user(turns.get(i)) : ChatMessage.assistant(turns.get(i)));
+        }
+        return complete(messages, List.of()).get(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                .answer().orElse("");
+    }
+
     private JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
     {
         JsonObject root = new JsonObject();
         root.addProperty("model", config.model());
         root.addProperty("stream", false);
+        if (maxTokens > 0)
+        {
+            root.addProperty("max_tokens", maxTokens);
+        }
+        if (jsonAnswers)
+        {
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_object");
+            root.add("response_format", format);
+        }
 
         JsonArray messageArray = new JsonArray();
         for (ChatMessage message : messages)

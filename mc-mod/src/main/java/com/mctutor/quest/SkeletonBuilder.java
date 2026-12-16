@@ -6,7 +6,6 @@ import com.mctutor.client.knowledge.KnowledgeManifest;
 import com.mctutor.client.knowledge.KnowledgePack;
 import com.mctutor.client.knowledge.RecipeChain;
 import com.mctutor.client.knowledge.RecipeRecord;
-import com.mctutor.knowledge.guide.Tutorial;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,7 +19,8 @@ import java.util.TreeSet;
 
 /**
  * Step A of graph generation: a complete quest graph from the recipes, registries and
- * advancements alone, with no network. Always available; the LLM pass only rewrites it.
+ * advancements alone, with no network. Always available; the tutorial pass
+ * ({@link TutorialWriter}) reads each chapter as a draft and replaces it when its plan validates.
  */
 public final class SkeletonBuilder
 {
@@ -38,7 +38,6 @@ public final class SkeletonBuilder
 
     private final GuideHowTo.Search guides;
     private final Stations stations;
-    private final Tutorial.Source tutorials;
 
     public SkeletonBuilder(PackInputs inputs)
     {
@@ -48,15 +47,8 @@ public final class SkeletonBuilder
     /** @param guides mod guide search; each quest gets a how-to sentence from the passage that names it */
     public SkeletonBuilder(PackInputs inputs, GuideHowTo.Search guides)
     {
-        this(inputs, guides, Tutorial.Source.NONE);
-    }
-
-    /** @param tutorials progression tutorials; a mod with one gets its quests, sections and order from it */
-    public SkeletonBuilder(PackInputs inputs, GuideHowTo.Search guides, Tutorial.Source tutorials)
-    {
         this.inputs = inputs;
         this.guides = guides;
-        this.tutorials = tutorials;
         this.stats = new RecipeStats(inputs.recipes(), inputs.tags());
         this.stations = new Stations(inputs);
         KnowledgeManifest manifest = new KnowledgeManifest(KnowledgeManifest.SCHEMA_VERSION, "quest-build", "", "1.20.1",
@@ -187,14 +179,12 @@ public final class SkeletonBuilder
         return out;
     }
 
-    /** {@code modId}'s skeleton chapter: the selected milestones linked by recipe chains. */
+    /**
+     * {@code modId}'s skeleton chapter: the selected milestones linked by recipe chains, in
+     * sections (one for a small chapter) that each carry an intro from the mod guide and a goal.
+     */
     public Chapter chapter(String modId)
     {
-        Tutorial tutorial = tutorials.of(modId);
-        if (tutorial != null && !tutorial.steps().isEmpty())
-        {
-            return tutorialChapter(modId, tutorial);
-        }
         List<MilestoneRanker.Candidate> all = candidates(modId);
         List<MilestoneRanker.Candidate> picked = withStations(MilestoneRanker.select(all), all);
         List<Quest> quests = link(modId, picked);
@@ -203,123 +193,21 @@ public final class SkeletonBuilder
         String icon = all.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).map(MilestoneRanker.Candidate::icon)
                 .findFirst().orElse(quests.isEmpty() ? null : quests.get(0).icon());
         TutorialText text = new TutorialText(this);
-        List<Chapter.Section> sections = text.intros(modId, Sections.assign(quests, inputs, stats), quests);
+        List<Chapter.Section> grouped = Sections.assign(quests, inputs, stats);
+        if (grouped.isEmpty() && !quests.isEmpty())
+        {
+            grouped = List.of(new Chapter.Section(name, quests.stream().map(Quest::id).toList()));
+        }
+        List<Chapter.Section> sections = Sections.withGoals(text.intros(modId, grouped, quests), quests);
         String summary = text.summary(modId, name, quests, sections.size());
         return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, sections);
     }
 
-    /** The mod's tutorial, or null. */
-    public Tutorial tutorial(String modId)
+    /** The display name of {@code modId}, or the id. */
+    public String modName(String modId)
     {
-        return tutorials.of(modId);
-    }
-
-    /**
-     * A chapter that follows the mod's tutorial: its steps are the item quests (opening with the
-     * tutorial's note), joined by the mod's dimensions, bosses and advancements as the skeleton
-     * picks them. Prerequisites come from recipes and stations as for any chapter; a step that
-     * still has none follows the step before it in its stage. Each stage is a section, with the stage's prose
-     * as its intro; other quests join the section of their latest prerequisite.
-     */
-    Chapter tutorialChapter(String modId, Tutorial tutorial)
-    {
-        List<MilestoneRanker.Candidate> all = candidates(modId);
-        List<MilestoneRanker.Candidate> picked = new ArrayList<>(MilestoneRanker.select(all).stream()
-                .filter(c -> !c.kind().targetsItem()).toList());
-        Map<String, PackInputs.ItemInfo> items = new HashMap<>();
-        inputs.items().forEach(i -> items.put(i.id(), i));
-        Set<String> shown = new HashSet<>();
-        picked.forEach(c -> shown.add(String.valueOf(c.icon())));
-        Map<String, String> stepNotes = new LinkedHashMap<>();
-        Map<String, Integer> itemStage = new HashMap<>();
-        for (int s = 0; s < tutorial.stages().size(); s++)
-        {
-            for (Tutorial.Step step : tutorial.stages().get(s).steps())
-            {
-                PackInputs.ItemInfo info = items.get(step.item());
-                if (info == null || stepNotes.containsKey(step.item()))
-                {
-                    continue;
-                }
-                stepNotes.put(step.item(), step.note());
-                itemStage.put(step.item(), s);
-                if (shown.contains(step.item()))
-                {
-                    continue; // an advancement already asks for it and takes the note
-                }
-                MilestoneRanker.Candidate known = all.stream()
-                        .filter(c -> c.kind() == QuestKind.OBTAIN_ITEM && c.target().equals(step.item())).findFirst().orElse(null);
-                picked.add(known != null ? known : new MilestoneRanker.Candidate(QuestKind.OBTAIN_ITEM, step.item(), info.name(),
-                        step.item(), 0, "", stats.producing(step.item()).stream().limit(2).map(r -> "recipe:" + r.id()).toList()));
-            }
-        }
-        List<MilestoneRanker.Candidate> withMachines = withStations(picked, all);
-        // A quest for a step's item (or an advancement showing it) takes the step's note and stage.
-        Map<String, String> notes = new HashMap<>();
-        Map<String, Integer> stageOf = new HashMap<>();
-        Map<String, String> stepQuest = new LinkedHashMap<>();
-        for (MilestoneRanker.Candidate c : withMachines)
-        {
-            String item = c.kind().targetsItem() ? c.target() : c.icon();
-            if (item == null || !stepNotes.containsKey(item) || stepQuest.containsKey(item) && c.kind() == QuestKind.ADVANCEMENT)
-            {
-                continue;
-            }
-            stepQuest.putIfAbsent(item, c.questId(modId));
-            stageOf.put(c.questId(modId), itemStage.get(item));
-            if (!stepNotes.get(item).isBlank())
-            {
-                notes.put(c.questId(modId), stepNotes.get(item));
-            }
-        }
-        List<Quest> linked = link(modId, withMachines, notes, new HashSet<>(stepQuest.values()));
-        // A step with no prerequisite follows the step before it, so the tutorial reads as one line.
-        Map<String, List<String>> deps = new LinkedHashMap<>();
-        linked.forEach(q -> deps.put(q.id(), new ArrayList<>(q.prerequisites())));
-        // Within a stage, a step whose needs all lie in earlier stages (or that needs nothing) follows
-        // the stage's step before it: the tutorial's own order, so a stage reads as a path rather than
-        // a list. The first step of a stage that needs nothing starts its page.
-        String previous = null;
-        int previousStage = -1;
-        for (String item : stepNotes.keySet())
-        {
-            String quest = stepQuest.get(item);
-            if (quest == null || !deps.containsKey(quest))
-            {
-                continue;
-            }
-            int stage = itemStage.get(item);
-            boolean needsThisStage = deps.get(quest).stream().anyMatch(d -> stageOf.getOrDefault(d, -1) == stage);
-            if (previous != null && stage == previousStage && !needsThisStage)
-            {
-                deps.get(quest).add(previous);
-            }
-            previous = quest;
-            previousStage = stage;
-        }
-        Map<String, List<String>> reduced = PrerequisiteGraph.reduce(deps);
-        List<Quest> relinked = linked.stream().map(q -> q.withPrerequisites(reduced.getOrDefault(q.id(), List.of()))).toList();
-        // Next lines follow the final links.
-        List<Quest> quests = new TutorialText(this).write(modId, relinked, leads(modId, withMachines, notes));
-        List<Chapter.Section> sections = Sections.stages(tutorial, quests, stageOf);
         PackInputs.ModInfo mod = mods.get(modId);
-        String name = mod == null ? modId : mod.name();
-        String icon = stepNotes.isEmpty() ? null : stepNotes.keySet().iterator().next();
-        String summary = new TutorialText(this).summary(modId, name, quests, sections.size());
-        return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, sections);
-    }
-
-    /** The lead line of each quest: an advancement's or a dimension's own text, then the tutorial note. */
-    private Map<String, String> leads(String modId, List<MilestoneRanker.Candidate> picked, Map<String, String> notes)
-    {
-        Map<String, String> out = new HashMap<>();
-        for (MilestoneRanker.Candidate c : picked)
-        {
-            String own = c.kind().targetsItem() ? "" : c.detail();
-            String note = notes.getOrDefault(c.questId(modId), "");
-            out.put(c.questId(modId), note.isBlank() ? own : own.isBlank() ? note : own + "\n" + note);
-        }
-        return out;
+        return mod == null ? modId : mod.name();
     }
 
     /**
@@ -365,19 +253,6 @@ public final class SkeletonBuilder
      */
     public List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked)
     {
-        return link(modId, picked, Map.of(), null);
-    }
-
-    /**
-     * As {@link #link(String, List)}, with lead lines (tutorial notes) for some quests. With
-     * {@code steps} (the quests of a tutorial's steps; null outside a tutorial), an advancement that
-     * is a step does not follow its ancestor in the advancement tree but the tutorial's order,
-     * because a mod's advancement tree is often one long display chain rather than an order of
-     * needs; other advancements still follow their branch.
-     */
-    List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked, Map<String, String> notes, Set<String> steps)
-    {
-        boolean tutorial = steps != null;
         Map<String, String> providers = new LinkedHashMap<>();
         Map<String, String> advancementQuest = new LinkedHashMap<>();
         for (MilestoneRanker.Candidate c : picked)
@@ -429,8 +304,7 @@ public final class SkeletonBuilder
                     }
                     at = parents.get(at);
                 }
-                // In a tutorial chapter a step follows the tutorial, not the advancement tree.
-                if (treeParent != null && !(tutorial && steps.contains(self)))
+                if (treeParent != null)
                 {
                     deps.add(treeParent);
                 }
@@ -487,10 +361,6 @@ public final class SkeletonBuilder
             leads.put(id, c.kind().targetsItem() ? "" : c.detail());
             quests.add(new Quest(id, c.title(), "", c.icon(), c.kind(), QuestTarget.of(c.target()),
                     reduced.getOrDefault(id, List.of()), c.sources()));
-        }
-        if (!notes.isEmpty())
-        {
-            leads.putAll(leads(modId, picked, notes));
         }
         return new TutorialText(this).write(modId, quests, leads);
     }

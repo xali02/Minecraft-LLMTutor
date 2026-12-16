@@ -138,6 +138,7 @@ public final class QuestClient
     {
         saveProgress();
         loadedForThisWorld = false;
+        waitTicks = -1;
     }
 
     /** Recipes reach the client after login (and again on /reload); the graph needs them. */
@@ -149,7 +150,30 @@ public final class QuestClient
         if (!loadedForThisWorld)
         {
             loadedForThisWorld = true;
+            // JEI starts once the tags arrive too; its recipe catalysts name the stations, so wait for it briefly.
+            waitTicks = JeiBridge.available() ? JEI_WAIT_TICKS : 0;
+        }
+    }
+
+    /** Ticks left to wait for JEI before the first load or build; -1 when nothing waits. */
+    private static int waitTicks = -1;
+    static final int JEI_WAIT_TICKS = 200;
+
+    @SubscribeEvent
+    public static void onClientTick(net.minecraftforge.event.TickEvent.ClientTickEvent event)
+    {
+        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END || waitTicks < 0)
+        {
+            return;
+        }
+        if (waitTicks == 0 || JeiBridge.ready())
+        {
+            waitTicks = -1;
             loadOrBuild();
+        }
+        else
+        {
+            waitTicks--;
         }
     }
 
@@ -180,7 +204,7 @@ public final class QuestClient
             {
                 setGraph(previous);
             }
-            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()), fingerprint, now()));
+            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides()), fingerprint, now()));
         }
         catch (IOException | RuntimeException error)
         {
@@ -202,7 +226,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the tutorial...", inputs ->
             {
-                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials());
+                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
                 QuestGraph built = builder.build(fingerprint, now(), current);
                 Set<String> all = new java.util.TreeSet<>();
                 built.chapters().forEach(c -> all.add(c.modId()));
@@ -213,7 +237,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the " + modId + " chapter...", inputs ->
             {
-                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides(), LivePackInputs.tutorials()), modId, now());
+                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides()), modId, now());
                 return new QuestUpdater.Update(rebuilt, rebuilt.chapter(modId).isPresent() ? Set.of(modId) : Set.of(),
                         rebuilt.chapter(modId).isPresent() ? Set.of() : Set.of(modId), false);
             });
@@ -237,7 +261,7 @@ public final class QuestClient
         PackInputs inputs;
         try
         {
-            inputs = LivePackInputs.collect(mc.level, mc.getConnection().levels(), advancements(mc));
+            inputs = LivePackInputs.collect(mc.level, mc.getConnection().levels(), advancements(mc), JeiBridge.catalysts());
         }
         catch (RuntimeException error)
         {

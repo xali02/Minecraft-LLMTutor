@@ -15,8 +15,12 @@ import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.forgespi.language.IModInfo;
@@ -25,8 +29,12 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Reads {@link PackInputs} from the running game. Works on either side: the client passes its
@@ -45,9 +53,116 @@ public final class LivePackInputs
     public static PackInputs collect(Level level, Collection<ResourceKey<Level>> dimensions,
                                      Collection<Advancement> advancements)
     {
+        return collect(level, dimensions, advancements, Map.of());
+    }
+
+    /**
+     * @param catalysts recipe type to the items JEI shows as its catalysts (client only, when JEI
+     *                  runs); they come before what the recipes themselves report
+     */
+    public static PackInputs collect(Level level, Collection<ResourceKey<Level>> dimensions,
+                                     Collection<Advancement> advancements, Map<String, List<String>> catalysts)
+    {
         List<String> dims = dimensions.stream().map(k -> k.location().toString()).sorted().toList();
         return new PackInputs(mods(), items(), RecipeExporter.export(level), TagExporter.export(),
-                advancements(advancements), dims, bosses(), skipped());
+                advancements(advancements), dims, bosses(), skipped(), stations(level, catalysts), blockStates());
+    }
+
+    /**
+     * The station of each recipe type as the game reports it: JEI's catalysts when given, else the
+     * item the type's recipes show as their toast symbol. Every recipe has a toast symbol; the one
+     * plain crafting recipes show is the default, so a type whose recipes show only that says
+     * nothing and is left to the name heuristic in {@link Stations}.
+     */
+    static Map<String, List<String>> stations(Level level, Map<String, List<String>> catalysts)
+    {
+        Map<String, Map<String, Integer>> votes = new HashMap<>();
+        for (Recipe<?> recipe : level.getRecipeManager().getRecipes())
+        {
+            ResourceLocation type = ForgeRegistries.RECIPE_TYPES.getKey(recipe.getType());
+            if (type == null)
+            {
+                continue;
+            }
+            try
+            {
+                ResourceLocation symbol = ForgeRegistries.ITEMS.getKey(recipe.getToastSymbol().getItem());
+                if (symbol != null && !recipe.getToastSymbol().isEmpty())
+                {
+                    votes.computeIfAbsent(type.toString(), k -> new HashMap<>()).merge(symbol.toString(), 1, Integer::sum);
+                }
+            }
+            catch (RuntimeException | LinkageError error)
+            {
+                // a recipe whose toast symbol needs a client or a level it does not have
+            }
+        }
+        ResourceLocation craftingType = ForgeRegistries.RECIPE_TYPES.getKey(RecipeType.CRAFTING);
+        String handSymbol = craftingType == null ? null : top(votes.getOrDefault(craftingType.toString(), Map.of()));
+        Map<String, List<String>> out = new TreeMap<>();
+        votes.forEach((type, symbols) ->
+        {
+            String symbol = top(symbols);
+            if (symbol != null && !symbol.equals(handSymbol))
+            {
+                out.put(type, List.of(symbol));
+            }
+        });
+        catalysts.forEach((type, items) ->
+        {
+            List<String> merged = new ArrayList<>(items);
+            out.getOrDefault(type, List.of()).stream().filter(s -> !merged.contains(s)).forEach(merged::add);
+            if (!merged.isEmpty())
+            {
+                out.put(type, List.copyOf(merged));
+            }
+        });
+        return out;
+    }
+
+    /** The most counted key; on a tie the first in id order. */
+    private static String top(Map<String, Integer> counts)
+    {
+        String best = null;
+        for (Map.Entry<String, Integer> e : new TreeMap<>(counts).entrySet())
+        {
+            if (best == null || e.getValue() > counts.get(best))
+            {
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
+    /** Block-state properties and their values of every block an item places. */
+    static Map<String, Map<String, List<String>>> blockStates()
+    {
+        Map<String, Map<String, List<String>>> out = new HashMap<>();
+        for (Item item : ForgeRegistries.ITEMS.getValues())
+        {
+            if (!(item instanceof BlockItem blockItem))
+            {
+                continue;
+            }
+            Block block = blockItem.getBlock();
+            ResourceLocation id = ForgeRegistries.BLOCKS.getKey(block);
+            if (id == null || block.getStateDefinition().getProperties().isEmpty())
+            {
+                continue;
+            }
+            Map<String, List<String>> properties = new LinkedHashMap<>();
+            for (Property<?> property : block.getStateDefinition().getProperties())
+            {
+                properties.put(property.getName(), values(property));
+            }
+            out.put(id.toString(), properties);
+        }
+        return out;
+    }
+
+    private static <T extends Comparable<T>> List<String> values(Property<T> property)
+    {
+        return property.getPossibleValues().stream().map(property::getName).toList();
     }
 
     public static List<PackInputs.ModInfo> mods()
@@ -82,12 +197,6 @@ public final class LivePackInputs
         };
     }
 
-    /** Progression tutorials from the mod guide folders. */
-    public static com.mctutor.knowledge.guide.Tutorial.Source tutorials()
-    {
-        return modId -> ModGuides.library().tutorial(modId);
-    }
-
     public static Set<String> skipped()
     {
         return ModGuides.library().skipped().keySet();
@@ -101,6 +210,7 @@ public final class LivePackInputs
             ResourceLocation id = entry.getKey().location();
             Item item = entry.getValue();
             boolean machine = item instanceof BlockItem block && block.getBlock() instanceof EntityBlock;
+            ResourceLocation placed = item instanceof BlockItem block ? ForgeRegistries.BLOCKS.getKey(block.getBlock()) : null;
             String name;
             try
             {
@@ -110,7 +220,8 @@ public final class LivePackInputs
             {
                 name = id.getPath();
             }
-            out.add(new PackInputs.ItemInfo(id.toString(), id.getNamespace(), name, machine));
+            out.add(new PackInputs.ItemInfo(id.toString(), id.getNamespace(), name, machine,
+                    placed == null ? "" : placed.toString()));
         }
         out.sort(Comparator.comparing(PackInputs.ItemInfo::id));
         return out;

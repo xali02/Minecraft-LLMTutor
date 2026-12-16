@@ -2,15 +2,18 @@ package com.mctutor.quest;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Which quests one player finished in one world, by quest id. Kept apart from the graph, so a
- * rebuilt graph keeps every completed quest whose id still exists; ids that disappear stay in
- * the file and count again if their mod comes back. Thread-safe.
+ * Which quests one player finished in one world, by quest id, and which sub-tasks of checklist
+ * quests, by quest and task id. Kept apart from the graph, so a rebuilt graph keeps every
+ * completed quest whose id still exists; ids that disappear stay in the file and count again if
+ * their mod comes back. Thread-safe.
  */
 public final class QuestProgress
 {
     private final Map<String, Long> completed = new LinkedHashMap<>();
+    private final Map<String, Map<String, Long>> tasks = new LinkedHashMap<>();
 
     public synchronized boolean isDone(String questId)
     {
@@ -25,6 +28,7 @@ public final class QuestProgress
 
     public synchronized boolean reset(String questId)
     {
+        tasks.remove(questId);
         return completed.remove(questId) != null;
     }
 
@@ -33,8 +37,44 @@ public final class QuestProgress
         return Map.copyOf(completed);
     }
 
-    /** Done, available (every prerequisite done) or locked. */
+    public synchronized boolean isTaskDone(String questId, String taskId)
+    {
+        Map<String, Long> done = tasks.get(questId);
+        return done != null && done.containsKey(taskId);
+    }
+
+    /** @return {@code true} when the sub-task was not done before */
+    public synchronized boolean completeTask(String questId, String taskId, long timeMillis)
+    {
+        return tasks.computeIfAbsent(questId, k -> new LinkedHashMap<>()).putIfAbsent(taskId, timeMillis) == null;
+    }
+
+    /** Ids of the done sub-tasks of {@code questId}. */
+    public synchronized Set<String> tasksDone(String questId)
+    {
+        Map<String, Long> done = tasks.get(questId);
+        return done == null ? Set.of() : Set.copyOf(done.keySet());
+    }
+
+    /** Done sub-tasks by quest id, then task id, with their completion time. */
+    public synchronized Map<String, Map<String, Long>> tasks()
+    {
+        Map<String, Map<String, Long>> out = new LinkedHashMap<>();
+        tasks.forEach((quest, done) -> out.put(quest, Map.copyOf(done)));
+        return out;
+    }
+
+    /** Done, available (every prerequisite done) or locked; every prerequisite locks. */
     public QuestStatus status(Quest quest)
+    {
+        return status(quest, (QuestGraph) null);
+    }
+
+    /**
+     * Done, available or locked, where only a prerequisite whose {@link QuestRole} locks (a core
+     * quest, or one {@code graph} does not hold) keeps the quest locked.
+     */
+    public QuestStatus status(Quest quest, QuestGraph graph)
     {
         if (isDone(quest.id()))
         {
@@ -42,7 +82,12 @@ public final class QuestProgress
         }
         for (String prerequisite : quest.prerequisites())
         {
-            if (!isDone(prerequisite))
+            if (isDone(prerequisite))
+            {
+                continue;
+            }
+            boolean locks = graph == null || graph.quest(prerequisite).map(p -> p.role().locks()).orElse(true);
+            if (locks)
             {
                 return QuestStatus.LOCKED;
             }

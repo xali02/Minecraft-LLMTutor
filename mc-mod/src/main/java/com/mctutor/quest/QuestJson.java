@@ -46,7 +46,7 @@ public final class QuestJson
             for (Quest q : c.quests())
             {
                 quests.add(new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(),
-                        q.prerequisites(), q.sources()));
+                        q.prerequisites(), q.sources(), q.role(), q.tasks(), q.pattern()));
             }
             chapters.add(new Chapter(c.modId(), c.title(), c.summary(), c.icon(), c.position(), quests, c.author(),
                     c.sections()));

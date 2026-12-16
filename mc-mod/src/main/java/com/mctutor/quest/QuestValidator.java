@@ -85,19 +85,31 @@ public final class QuestValidator
     public static List<String> problems(Quest quest, Set<String> chapterQuestIds, Registry registry)
     {
         List<String> out = new ArrayList<>();
-        String target = quest.target().id();
-        boolean known = switch (quest.kind())
+        targetProblems(quest.id(), quest.kind(), quest.target(), registry, out);
+        if (quest.kind() == QuestKind.CHECKLIST)
         {
-            case OBTAIN_ITEM, CRAFT_ITEM -> registry.item(target);
-            case VISIT_DIMENSION -> registry.dimension(target);
-            case ADVANCEMENT -> registry.advancement(target);
-            case USE_BLOCK -> registry.block(target);
-            case KILL_ENTITY -> registry.entity(target);
-            case READ -> true;
-        };
-        if (!known)
+            if (quest.tasks().isEmpty())
+            {
+                out.add(quest.id() + ": checklist without tasks");
+            }
+            for (SubTask task : quest.tasks())
+            {
+                targetProblems(quest.id() + "#" + task.id(), task.kind(), task.target(), registry, out);
+            }
+        }
+        if (quest.kind() == QuestKind.BUILD && quest.pattern() != null)
         {
-            out.add(quest.id() + ": unknown " + quest.kind().name().toLowerCase(java.util.Locale.ROOT) + " target " + target);
+            if (!quest.pattern().centre().equals(quest.target().id()))
+            {
+                out.add(quest.id() + ": pattern centre " + quest.pattern().centre() + " is not the target");
+            }
+            for (String block : quest.pattern().blocks())
+            {
+                if (!registry.block(block))
+                {
+                    out.add(quest.id() + ": unknown pattern block " + block);
+                }
+            }
         }
         if (!registry.item(quest.icon()))
         {
@@ -111,6 +123,29 @@ public final class QuestValidator
             }
         }
         return out;
+    }
+
+    /** Adds a problem when {@code target} names nothing the game has for a check of {@code kind}. */
+    static void targetProblems(String owner, QuestKind kind, QuestTarget target, Registry registry, List<String> out)
+    {
+        String id = target.id();
+        boolean known = switch (kind)
+        {
+            case OBTAIN_ITEM, CRAFT_ITEM -> registry.item(id);
+            case VISIT_DIMENSION -> registry.dimension(id);
+            case ADVANCEMENT -> registry.advancement(id);
+            case USE_BLOCK, PLACE_BLOCK, BUILD, INTERACT -> registry.block(id);
+            case KILL_ENTITY -> registry.entity(id);
+            case READ, CHECKLIST -> true;
+        };
+        if (!known)
+        {
+            out.add(owner + ": unknown " + kind.name().toLowerCase(java.util.Locale.ROOT) + " target " + id);
+        }
+        if (kind == QuestKind.INTERACT && !target.with().isEmpty() && !registry.item(target.with()))
+        {
+            out.add(owner + ": unknown interact item " + target.with());
+        }
     }
 
     /** Problems with every quest of every chapter. */

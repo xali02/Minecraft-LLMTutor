@@ -895,6 +895,10 @@ public class QuestScreen extends Screen
             case USE_BLOCK -> "use " + target;
             case KILL_ENTITY -> "defeat " + target;
             case READ -> "read";
+            case PLACE_BLOCK -> "place " + target;
+            case BUILD -> "build around " + target;
+            case INTERACT -> q.target().with().isEmpty() ? "open " + target : "use " + q.target().with() + " on " + target;
+            case CHECKLIST -> q.tasks().size() + " tasks";
         };
     }
 

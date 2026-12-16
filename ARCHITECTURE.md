@@ -132,12 +132,11 @@ the station of each recipe type as the game reports it (below) into
   are ordered after the sections they need, a prerequisite still in a later
   section moves into the earliest section that needs it, and sections above
   20 are cut in depth order, so no quest needs one of a later section;
-- walks the chapter as one path (`Sections.chain`), as a tutorial reads: each
-  section's quests are ordered so every prerequisite comes first (among quests
-  ready to go, the one whose prerequisite came last, so what a machine makes
-  follows the machine), and each quest then needs the one before it, across
-  sections too; every recipe link stays earlier on the path. A small chapter
-  is one section named after the mod, and every section gets a goal from its
+- reads each section as a path (`Sections.lessonPaths`): a quest with no
+  prerequisite inside its own section follows the section's quest before it.
+  Every recipe and station prerequisite stays, nothing links across sections,
+  and the first quest of a section is left as it is. A small chapter is one
+  section named after the mod, and every section gets a goal from its
   milestone, its deepest core quest (`Sections.withGoals`: "Get Mechanical
   Press", "Earn the advancement ...");
 - writes the tutorial text (`TutorialText`): the advancement's own text, a
@@ -212,6 +211,9 @@ mod goes through the same steps:
    lesson moves into the lesson that needs it), turns a side step a core step
    needs into a core step and a page to read into a reference step, and puts
    each lesson's milestone last (steps that need it start the next lesson).
+   `PlanOrder.fit` then makes every lesson 2 to 8 steps in its own order: a
+   shorter one joins the next lesson, a longer one is cut into even parts, the
+   last part keeping the goal and milestone.
    The chapter's quests and sections come from the plan, with titles for
    untitled steps, the item that places a block as its step's icon, and the
    `TutorialText` lines; the chapter keeps the skeleton's title, icon and map
@@ -232,7 +234,9 @@ worker starts. `TutorialModel` sets the model up for the pass: JSON answers,
 item quests after the quests giving their stations and parts (an advancement
 showing a station counts as giving it), non-item quests whose check can
 complete, quests with a guide passage, quests linked to no other, and lessons
-with a step other than obtaining or crafting, for mods with machines. Its
+with a step other than obtaining or crafting, for mods with machines. It also
+reports, outside the score, how many lessons of 6 or more quests are at least
+3 columns deep. Its
 score is the mean of those shares; `QuestWriter` and the GameTests log it per
 chapter.
 

@@ -255,75 +255,57 @@ public final class Sections
         return out;
     }
 
-
-    /** Quests and sections after {@link #chain}. */
-    public record Chained(List<Quest> quests, List<Chapter.Section> sections)
-    {
-    }
-
     /**
-     * The chapter as one path, the way a tutorial reads: each section's quests are put in an order
-     * that follows their prerequisites (among quests ready to go, the one whose prerequisite came
-     * last, so what a station makes follows the station; otherwise the section's order), and each
-     * quest then needs the quest before it, across sections too. Every prerequisite the quests had
-     * comes earlier on the path, so the path keeps them all. Sections must already flow forward.
+     * Each section read as a path: a quest with no prerequisite inside its own section follows the
+     * section's quest before it (in the section's order), so a lesson's loose quests line up
+     * instead of standing alone. Every prerequisite a quest had stays; nothing links across
+     * sections, the first quest of a section is left as it is, and a link that would close a cycle
+     * is skipped.
      */
-    public static Chained chain(List<Chapter.Section> sections, List<Quest> quests)
+    public static List<Quest> lessonPaths(List<Chapter.Section> sections, List<Quest> quests)
     {
         Map<String, Quest> byId = new LinkedHashMap<>();
         quests.forEach(q -> byId.put(q.id(), q));
-        Map<String, Integer> placedAt = new HashMap<>();
-        List<String> path = new ArrayList<>();
-        List<Chapter.Section> outSections = new ArrayList<>();
         for (Chapter.Section section : sections)
         {
-            List<String> pending = new ArrayList<>(section.quests().stream().filter(byId::containsKey).toList());
-            java.util.Set<String> inSection = new java.util.HashSet<>(pending);
-            List<String> ordered = new ArrayList<>();
-            while (!pending.isEmpty())
+            List<String> ids = section.quests().stream().filter(byId::containsKey).toList();
+            java.util.Set<String> inSection = new java.util.HashSet<>(ids);
+            for (int i = 1; i < ids.size(); i++)
             {
-                String pick = null;
-                int pickScore = Integer.MIN_VALUE;
-                for (String id : pending)
+                Quest q = byId.get(ids.get(i));
+                String before = ids.get(i - 1);
+                if (q.prerequisites().stream().anyMatch(inSection::contains) || needs(byId, before, q.id()))
                 {
-                    List<String> pres = byId.get(id).prerequisites();
-                    boolean ready = pres.stream().noneMatch(p -> inSection.contains(p) && !placedAt.containsKey(p));
-                    if (!ready)
-                    {
-                        continue;
-                    }
-                    int score = pres.stream().mapToInt(p -> placedAt.getOrDefault(p, -1)).max().orElse(-1);
-                    if (pick == null || score > pickScore)
-                    {
-                        pick = id;
-                        pickScore = score;
-                    }
+                    continue;
                 }
-                if (pick == null)
-                {
-                    pick = pending.get(0); // a cycle: keep the section's order
-                }
-                pending.remove(pick);
-                placedAt.put(pick, path.size());
-                path.add(pick);
-                ordered.add(pick);
-            }
-            if (!ordered.isEmpty())
-            {
-                outSections.add(new Chapter.Section(section.name(), ordered, section.intro(), section.goal()));
+                List<String> pres = new ArrayList<>(q.prerequisites());
+                pres.add(before);
+                byId.put(q.id(), new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(), pres, q.sources(),
+                        q.role(), q.tasks(), q.pattern()));
             }
         }
-        // Quests no section lists keep their place after the path.
-        byId.keySet().stream().filter(id -> !placedAt.containsKey(id)).forEach(path::add);
-        List<Quest> out = new ArrayList<>();
-        for (int i = 0; i < path.size(); i++)
+        return new ArrayList<>(byId.values());
+    }
+
+    /** Whether {@code from} needs {@code target}, directly or through other quests. */
+    private static boolean needs(Map<String, Quest> byId, String from, String target)
+    {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<String> todo = new java.util.ArrayDeque<>(List.of(from));
+        while (!todo.isEmpty())
         {
-            Quest q = byId.get(path.get(i));
-            List<String> pres = i == 0 ? List.of() : List.of(path.get(i - 1));
-            out.add(new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(), pres, q.sources(), q.role(),
-                    q.tasks(), q.pattern()));
+            String id = todo.pop();
+            if (id.equals(target))
+            {
+                return true;
+            }
+            Quest q = byId.get(id);
+            if (q != null && seen.add(id))
+            {
+                todo.addAll(q.prerequisites());
+            }
         }
-        return new Chained(out, outSections);
+        return false;
     }
 
     /**

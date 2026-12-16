@@ -180,9 +180,9 @@ public final class SkeletonBuilder
     }
 
     /**
-     * {@code modId}'s skeleton chapter: the selected milestones ordered by their recipe chains, in
+     * {@code modId}'s skeleton chapter: the selected milestones linked by recipe chains, in
      * sections (one for a small chapter) that each carry an intro from the mod guide and a goal,
-     * walked as one path ({@link Sections#chain}) like a generated tutorial.
+     * and the loose quests of each section in a path ({@link Sections#lessonPaths}).
      */
     public Chapter chapter(String modId)
     {
@@ -199,10 +199,9 @@ public final class SkeletonBuilder
         {
             grouped = List.of(new Chapter.Section(name, linked.quests().stream().map(Quest::id).toList()));
         }
-        // One path through the sections, as a tutorial reads; the text is written for that path.
-        Sections.Chained chained = Sections.chain(grouped, linked.quests());
-        List<Quest> quests = text.write(modId, chained.quests(), linked.leads());
-        List<Chapter.Section> sections = Sections.withGoals(text.intros(modId, chained.sections(), quests), quests);
+        // Loose quests of a lesson follow the quest before them; the text names those followers.
+        List<Quest> quests = text.write(modId, Sections.lessonPaths(grouped, linked.quests()), linked.leads());
+        List<Chapter.Section> sections = Sections.withGoals(text.intros(modId, grouped, quests), quests);
         String summary = text.summary(modId, name, quests, sections.size());
         return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, sections);
     }

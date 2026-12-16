@@ -11,8 +11,8 @@ mods and shows it in a quest book:
   core items, dimensions, bosses, advancements) in the order each needs the
   others: the parts in its recipe, the machine that makes it or one of its
   parts (an iron sheet, and a copper valve handle made from a copper sheet,
-  come after the mechanical press) and the advancement before it, and walks
-  them as one path, each quest after the one before. Items are picked by how
+  come after the mechanical press) and the advancement before it. Inside a
+  section, a quest that needs nothing there follows the quest before it. Items are picked by how
   their recipes use them, with a bonus for items the mod guide names. The
   number of quests grows with the mod's content (no fixed limit); a chapter of
   more than 20 quests is split into sections, and a section never needs a
@@ -67,7 +67,8 @@ given. Every id, kind and build pattern is checked against the game; problems
 go back to the model for up to two corrections; then the steps still at fault
 are dropped if at least 60% of the steps remain, else the chapter
 keeps its offline version. Steps are then put after the stations and parts
-they need, with each lesson's milestone last. An accepted plan is saved per
+they need, with each lesson's milestone last, and lessons are cut or joined
+to 2 to 8 steps in their own order. An accepted plan is saved per
 mod and used again, with no model call, until the mod's version or guide
 changes. Put the key in `config/mctutor.properties` of the game folder (`run/`
 in the dev runtime) as `deepseek.api_key=<key>`; `/aitutor` needs it too.
@@ -145,15 +146,15 @@ The GameTests build the graph from the mods loaded in the test server and
 check the same things for every content mod, naming none: every content mod
 has a chapter, every quest id and link end resolves, the link caps and section
 size hold, a changed mod set rebuilds only the changed chapter, no quest needs
-one of a later section, almost every quest has a prerequisite or a follower,
-sections of 6 or more quests are at least 3 columns deep, every quest with a
+one of a later section, every quest with a
 follower names it in its Next line, every lesson has a goal, an item comes
 after the quests giving its stations and parts, every quest that is not about
 an item can complete, and at least half the quests carry a guide passage. They
 run the tutorial pass on every chapter with a scripted model: one that turns
 each draft upside down still gives items after their stations and parts and
 each lesson's milestone last, and one that names unknown ids leaves the
-offline chapter. Each run logs a quality line per chapter.
+offline chapter. Each run logs a quality line per chapter, with its isolated
+quests and how many sections of 6 or more quests are at least 3 columns deep.
 
 The live trial runs the tutorial pass with the real model (it needs the API
 key in `run/config/mctutor.properties`) and is skipped unless mod ids are

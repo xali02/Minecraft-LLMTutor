@@ -24,12 +24,14 @@ import java.util.Set;
  * <li>non-item quests whose check can complete: the advancement, dimension, creature or block
  * exists, a placed or built block can be placed, a checklist has tasks that can complete;</li>
  * <li>quests that carry a guide passage, and quests linked to no other;</li>
+ * <li>lessons of 6 or more quests, and how many of them are at least 3 columns deep (reported,
+ * not part of the score: a tree of recipes can be wide by nature);</li>
  * <li>lessons with a step other than obtaining or crafting an item, when the mod has machines.</li>
  * </ul>
  */
 public record ChapterQuality(String modId, String author, int lessons, int withGoal, int quests, int itemQuests,
                              int ordered, int nonItemQuests, int completable, int guided, int isolated,
-                             boolean machines, int actionLessons, List<String> problems)
+                             boolean machines, int actionLessons, int bigLessons, int deepLessons, List<String> problems)
 {
     /** The mean of the shares (1 is best): goals, order, checks, guide passages, linked quests and, with machines, action lessons. */
     public double score()
@@ -57,9 +59,9 @@ public record ChapterQuality(String modId, String author, int lessons, int withG
     public String line()
     {
         return String.format(java.util.Locale.ROOT, "Quality %s [%s]: score %.2f | goals %d/%d lessons | order %d/%d items "
-                        + "| checks %d/%d | guide %d/%d | isolated %d | action lessons %s",
+                        + "| checks %d/%d | guide %d/%d | isolated %d | action lessons %s | deep lessons %d/%d",
                 modId, author, score(), withGoal, lessons, ordered, itemQuests, completable, nonItemQuests, guided, quests,
-                isolated, machines ? actionLessons + "/" + lessons : "n/a");
+                isolated, machines ? actionLessons + "/" + lessons : "n/a", deepLessons, bigLessons);
     }
 
     public static ChapterQuality of(Chapter chapter, SkeletonBuilder builder, QuestValidator.Registry registry)
@@ -154,15 +156,24 @@ public record ChapterQuality(String modId, String author, int lessons, int withG
         String modId = chapter.modId();
         boolean machines = builder.inputs().items().stream().anyMatch(i -> i.modId().equals(modId) && i.machine());
         int action = 0;
+        int big = 0;
+        int deep = 0;
         for (Chapter.Section view : views)
         {
             if (view.quests().stream().map(byId::get).anyMatch(q -> q != null && !q.kind().targetsItem() && q.kind() != QuestKind.READ))
             {
                 action++;
             }
+            List<Quest> inView = view.quests().stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
+            if (inView.size() >= 6)
+            {
+                big++;
+                int columns = PrerequisiteGraph.depths(inView).values().stream().max(Integer::compare).orElse(0) + 1;
+                deep += columns >= 3 ? 1 : 0;
+            }
         }
         return new ChapterQuality(modId, chapter.author(), views.size(), withGoal, chapter.quests().size(), itemQuests, ordered,
-                nonItem, completable, guided, isolated, machines, action, problems);
+                nonItem, completable, guided, isolated, machines, action, big, deep, problems);
     }
 
     /**

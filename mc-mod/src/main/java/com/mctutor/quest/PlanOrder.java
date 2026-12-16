@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Puts a tutorial plan in an order the game allows, keeping the model's order wherever the game
@@ -195,6 +196,66 @@ public final class PlanOrder
             {
                 TutorialPlan.Lesson original = plan.lessons().get(l);
                 out.add(new TutorialPlan.Lesson(original.name(), original.goal(), original.concept(), ordered.get(l)));
+            }
+        }
+        return plan.withLessons(out);
+    }
+
+    /**
+     * Lessons of {@code min} to {@code max} steps, keeping the step order: a lesson shorter than
+     * {@code min} joins the start of the next lesson (the last one joins the end of the lesson
+     * before, which then ends with it), and a lesson longer than {@code max} is cut into even parts
+     * in its own order. The first part keeps the name and concept, later parts are numbered
+     * ("Power 2"); the last part keeps the goal and the milestone, an earlier part's goal comes from
+     * {@code goalOf} its last step.
+     */
+    public static TutorialPlan fit(TutorialPlan plan, int min, int max, Function<TutorialPlan.Step, String> goalOf)
+    {
+        List<TutorialPlan.Lesson> lessons = new ArrayList<>(plan.lessons());
+        for (int i = 0; i < lessons.size() && lessons.size() > 1; )
+        {
+            TutorialPlan.Lesson lesson = lessons.get(i);
+            if (lesson.steps().size() >= min)
+            {
+                i++;
+                continue;
+            }
+            if (i + 1 < lessons.size())
+            {
+                TutorialPlan.Lesson next = lessons.get(i + 1);
+                List<TutorialPlan.Step> steps = new ArrayList<>(lesson.steps().stream().map(s -> s.withMilestone(false)).toList());
+                steps.addAll(next.steps());
+                lessons.set(i + 1, new TutorialPlan.Lesson(next.name(), next.goal(),
+                        next.concept().isEmpty() ? lesson.concept() : next.concept(), steps));
+                lessons.remove(i);
+            }
+            else
+            {
+                TutorialPlan.Lesson before = lessons.get(i - 1);
+                List<TutorialPlan.Step> steps = new ArrayList<>(before.steps().stream().map(s -> s.withMilestone(false)).toList());
+                steps.addAll(lesson.steps());
+                lessons.set(i - 1, new TutorialPlan.Lesson(before.name(), lesson.goal(), before.concept(), steps));
+                lessons.remove(i);
+            }
+        }
+        List<TutorialPlan.Lesson> out = new ArrayList<>();
+        for (TutorialPlan.Lesson lesson : lessons)
+        {
+            int n = lesson.steps().size();
+            if (n <= max)
+            {
+                out.add(lesson);
+                continue;
+            }
+            int parts = (n + max - 1) / max;
+            int each = (n + parts - 1) / parts;
+            for (int part = 0; part < parts; part++)
+            {
+                List<TutorialPlan.Step> steps = lesson.steps().subList(part * each, Math.min(n, (part + 1) * each));
+                boolean last = part == parts - 1;
+                out.add(new TutorialPlan.Lesson(part == 0 ? lesson.name() : lesson.name() + " " + (part + 1),
+                        last ? lesson.goal() : goalOf.apply(steps.get(steps.size() - 1)), part == 0 ? lesson.concept() : "",
+                        steps));
             }
         }
         return plan.withLessons(out);

@@ -40,6 +40,7 @@ public final class TutorialWriter
     public static final double KEEP_SHARE = 0.6;
     static final int MIN_LESSONS = 3;
     static final int MAX_LESSONS = 12;
+    static final int MIN_STEPS = 2;
     static final int MAX_STEPS = 8;
     static final int TOC_LINES = 60;
     static final int OVERVIEW_PASSAGES = 4;
@@ -525,8 +526,19 @@ public final class TutorialWriter
 
     // ------------------------------------------------------------------ order and chapter
 
-    /** {@link PlanOrder} with the needs the skeleton reads from recipes and stations. */
+    /**
+     * {@link #order}, then lessons of 2 to {@link #MAX_STEPS} steps ({@link PlanOrder#fit}); a cut
+     * lesson's earlier parts get a goal from their last step.
+     */
     static TutorialPlan arrange(SkeletonBuilder builder, TutorialFacts facts, TutorialPlan plan)
+    {
+        return PlanOrder.fit(order(builder, facts, plan), MIN_STEPS, MAX_STEPS, step -> Sections.goal(new Quest("goal",
+                step.title().isEmpty() ? defaultTitle(step, facts) : step.title(), "", null, step.kind(), step.target(),
+                List.of(), List.of())));
+    }
+
+    /** {@link PlanOrder} with the needs the skeleton reads from recipes and stations. */
+    static TutorialPlan order(SkeletonBuilder builder, TutorialFacts facts, TutorialPlan plan)
     {
         String modId = plan.modId();
         Map<String, String> parent = new HashMap<>();

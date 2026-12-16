@@ -147,6 +147,7 @@ public final class QuestClient
         saveProgress();
         loadedForThisWorld = false;
         waitTicks = -1;
+        QuestFeedback.clear();
     }
 
     /** Recipes reach the client after login (and again on /reload); the graph needs them. */

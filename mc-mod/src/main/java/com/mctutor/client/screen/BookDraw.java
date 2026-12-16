@@ -317,6 +317,21 @@ final class BookDraw
         };
     }
 
+    /** Scales what is drawn next by {@code scale} around {@code cx, cy} (call between pushPose and popPose). */
+    static void scaleAround(GuiGraphics g, double cx, double cy, double scale)
+    {
+        g.pose().translate(cx, cy, 0);
+        g.pose().scale((float) scale, (float) scale, 1);
+        g.pose().translate(-cx, -cy, 0);
+    }
+
+    /** {@code rgb} with the alpha of {@code opacity} (0..1). */
+    static int alpha(int rgb, double opacity)
+    {
+        int a = (int) Math.round(255 * Math.max(0, Math.min(1, opacity)));
+        return (a << 24) | (rgb & 0xFFFFFF);
+    }
+
     static String lower(String text)
     {
         return text.toLowerCase(Locale.ROOT);

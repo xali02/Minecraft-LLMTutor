@@ -129,8 +129,12 @@ description, for a main path quest the mod lesson it comes from (click it to
 open that lesson), the checklist with its ticks (click a reading task to tick it
 off), the recipe, the quests it needs and unlocks and the linked quests of
 other mods (click any to open it), and the **Ask tutor**, **Show in JEI** and
-(for a reading quest) **Mark done** buttons. The mouse wheel scrolls the
-chapter list, the chapter page, the path and the card.
+(for a reading quest) **Mark done** buttons. The card slides in when you
+choose a quest, and the chosen quest's node pulses. Nodes grow a little under
+the mouse and show a tooltip. The mouse wheel scrolls the chapter list, the
+chapter page, the path and the card; the scroll coasts to a stop.
+Double-click the path to centre it on the quest under the mouse (or the chosen
+one).
 
 **Continue** opens the next available quest: the first available core quest of
 the open chapter in lesson order, else of the other chapters in list order,
@@ -138,16 +142,32 @@ else the first available side quest or reference page. **Pin** shows that
 quest in the top left corner of the game screen. The book reopens where it
 was left in this world.
 
+Quests unlocked since the book was last open flash once when their node is
+first drawn; until then a yellow dot marks their chapter in the list and
+their lesson on the chapter page. The first opening in a world marks nothing.
+
+A completed quest shows a toast with its icon and the quests it unlocked.
+When the last quest of a lesson is done, a second toast shows the lesson, and
+the book shows a **Lesson complete** panel (at once if it is open, else the
+next time it opens): the lesson, its quest count, the quests it unlocked in
+other lessons (click one to open it), **Next lesson** (or **Continue** after
+the last lesson of a chapter) and **Close**.
+
 **Pack map** (under the chapter list) shows one node per mod with the links
-between mods: drag to pan, scroll to zoom, click a mod to open its chapter. The
-ring around a mod node shows the share of its quests done. The search box and
-the **Available** filter fade everything else.
+between mods: drag to pan (a quick drag coasts on), scroll to zoom around the
+mouse, double-click empty space to centre it, click a mod to open its chapter.
+Pan and zoom ease into place. The ring around a mod node shows the share of
+its quests done. The search box and the **Available** filter fade everything
+else.
 
 | Key | What it does |
 |---|---|
 | **K** | Open or close the quest book |
 | **Pin the current objective** (not bound; set it in Controls) | Show or hide the objective in the top left corner |
-| **Backspace** (in the book) | Go back a page |
+| **Up**/**Left**, **Down**/**Right** (in the book) | On a lesson: the quest before or after along the path. On a chapter page: the lesson row above or below |
+| **Enter** (in the book) | On a chapter page: open the lesson row the arrows point at. On the Lesson complete panel: Next lesson (or Continue); **Space** too |
+| **Tab**, **Shift+Tab** (in the book) | On a lesson: the next or previous lesson of the chapter, wrapping round. On a chapter page: open the lesson row the arrows point at, else the first (Tab) or last (Shift+Tab) lesson |
+| **Backspace** (in the book) | Go back a page; close the Lesson complete panel (**Esc** too) |
 
 | Command | What it does |
 |---|---|
@@ -157,6 +177,22 @@ the **Available** filter fade everything else.
 | `/mctutor export`, `/mctutor query <id>` | Export the modpack knowledge pack; show recipes and tags for an item or tag |
 | `/mctutordebug` | Print the collected context JSON and prompt |
 
+### Sounds
+
+The book plays vanilla sounds as interface sounds (master volume):
+
+| Event | Sound |
+|---|---|
+| Opening the book, a chapter, a lesson or the pack map; going back a page | Book page turn |
+| Choosing a quest, ticking a checklist line, a Lesson complete panel button | Button click |
+| The mouse coming onto a node (a chapter, lesson, quest, badge or mod) or a row or button of the Lesson complete panel; an arrow key on a chapter page | Button click, quiet and high; once per node, at most every 80 ms |
+| A quest completed | Note block chime |
+| A lesson completed (all its quests done) | Challenge complete toast sound |
+
+The **Sounds** button under the chapter list turns them off and on. The choice
+is `bookSounds` in `config/mctutor-client.toml`. Vanilla buttons in the book
+click as usual either way.
+
 ## Files
 
 | Path | Content |
@@ -164,7 +200,8 @@ the **Available** filter fade everything else.
 | `config/mctutor/quests/<fingerprint>.json` | The quest graph for one mod set |
 | `config/mctutor/progress/<world>/<player>.json` | Completed quests and checklist tasks for one world and player |
 | `config/mctutor/tutorials/<modid>.json` | The tutorial plan accepted for one mod, with the mod version and guide hash it was made for |
-| `config/mctutor/book/<world>.json` | Where the quest book was left in one world, and whether the objective is pinned |
+| `config/mctutor/book/<world>.json` | Where the quest book was left in one world, whether the objective is pinned, and the quests the book has shown as available |
+| `config/mctutor-client.toml` | Client settings: `bookSounds` (the quest book's sounds on or off) |
 
 A graph is saved per mod set (the `ModpackFingerprint` of mod ids and
 versions). When the mod list changes, the most recent graph is updated: only

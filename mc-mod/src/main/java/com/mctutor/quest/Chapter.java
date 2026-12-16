@@ -21,6 +21,8 @@ public record Chapter(String modId, String title, String summary, String icon, G
     public static final String LLM = "llm";
     /** The section that takes quests no other section lists. */
     public static final String MORE = "More";
+    /** The reserved mod id of the main path chapter, which the quest book lists in its own group. */
+    public static final String MAIN_PATH_ID = "mctutor_main_path";
 
     /**
      * A named group of quests shown together.

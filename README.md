@@ -30,8 +30,16 @@ mods and shows it in a quest book:
   chat with an `/aitutor` question about the quest.
 
 Progress is checked automatically from your inventory, advancements, the
-dimensions you enter, and the items you craft, blocks you use and creatures you
-kill. A finished quest shows a toast and unlocks the quests after it.
+dimensions you enter, and the items you craft, blocks you use or place, items
+you use on blocks, block screens you open, small builds you finish and
+creatures you kill. A checklist quest is done when all its tasks are. Only a
+core quest locks the quests after it; side quests and reference pages can be
+skipped. A finished quest shows a toast and unlocks the quests after it.
+
+The quest model also has a typed tutorial format (`TutorialPlan`): lessons
+with a goal, a concept and typed steps, checked against the game's ids and
+turned into a chapter's quests and sections. See
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 `/aitutor <question>` answers questions in chat through an in-process DeepSeek
 client that can look up recipes, uses and mod guides for the installed pack.
@@ -85,7 +93,7 @@ The ring around a mod node shows the share of its quests done.
 | Path | Content |
 |---|---|
 | `config/mctutor/quests/<fingerprint>.json` | The quest graph for one mod set |
-| `config/mctutor/progress/<world>/<player>.json` | Completed quests for one world and player |
+| `config/mctutor/progress/<world>/<player>.json` | Completed quests and checklist tasks for one world and player |
 
 A graph is saved per mod set (the `ModpackFingerprint` of mod ids and
 versions). When the mod list changes, the most recent graph is updated: only

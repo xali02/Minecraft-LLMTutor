@@ -82,16 +82,16 @@ final class QuestCard
     {
         QuestStatus st = status.apply(q);
         NodeShape shape = NodeShape.of(q, milestone);
-        BookDraw.bigNode(g, shape, x + 18, y + 19, 18, BookDraw.statusColor(st), BookDraw.stack(q.icon()));
-        int tx = x + 41;
-        int tw = w - 41;
+        BookDraw.bigNode(g, shape, x + 19, y + 20, 19, BookDraw.statusColor(st), BookDraw.stack(q.icon()));
+        int tx = x + 43;
+        int tw = w - 43;
         int ty = text(g, Component.literal(q.title()).withStyle(ChatFormatting.BOLD), tx, y + 1, tw, WHITE);
         MutableComponent line = Component.empty()
                 .append(Component.literal(BookDraw.statusText(st)).withStyle(s -> s.withColor(BookDraw.statusColor(st) & 0xFFFFFF)))
                 .append(Component.literal(" · " + BookDraw.roleText(q.role()) + (milestone ? ", milestone" : ""))
                         .withStyle(s -> s.withColor(MUTED)));
         ty = text(g, line, tx, ty + 1, tw, WHITE);
-        y = Math.max(y + 40, ty + 2);
+        y = Math.max(y + 42, ty + 2);
         y = text(g, Component.literal(BookDraw.goal(q)), x, y, w, 0xD8D0C0);
 
         if (!lesson.goal().isBlank())

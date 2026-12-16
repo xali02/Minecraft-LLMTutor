@@ -18,14 +18,14 @@ mods and shows it in a quest book:
   guide names. The number of quests grows with the mod's content (no fixed
   limit); a chapter of more than 20 quests is split into sections, and a
   section never needs a quest of a later one. Each section opens with an intro
-  from the mod guide.
+  from the mod guide. In the quest book each section is a lesson.
 - **Links between mods**: a quest that uses another mod's milestone item shows
   that quest as recommended first. These links never lock a quest, and they are
   capped so the graph stays readable.
-- **Quest detail**: a tutorial description (**How:** the machine and
+- **Quest card**: a tutorial description (**How:** the machine and
   ingredients, **Guide:** a passage from the mod guide, **Next:** what the
-  quest unlocks or what the item makes), recipe, prerequisites, the quests it
-  unlocks, recommended quests of other mods, sources, a
+  quest unlocks or what the item makes), recipe, checklist, prerequisites, the
+  quests it unlocks, recommended quests of other mods, sources, a
   **Show in JEI** button when JEI is installed, and **Ask tutor**, which opens
   chat with an `/aitutor` question about the quest.
 
@@ -63,22 +63,56 @@ guides and the game's own registry and recipe facts. Put the key in
 
 ## Using it
 
-Open the quest book with **K** or the **Q** button above the inventory. Drag to
-pan, scroll to zoom, click a mod to open its chapter and a quest for its
-details; scroll the detail panel with the mouse wheel. In a long chapter, `<`
-and `>` page through its sections. Faded
-nodes on the left are quests the section needs from another section or, in
-blue, from another mod; click one to jump there. **Backspace** returns to the
-pack map. The search box and the
-**Available now** filter dim everything else.
+Open the quest book with **K** or the **Q** button above the inventory. The
+left page lists the chapters, each with a progress bar: a **Main path** group
+when the graph has the main path chapter (`mctutor_main_path`), then **Mods**
+by title. Click a chapter for its page: the summary and its lessons (the
+chapter's sections; a chapter without sections is one lesson), each with its
+goal and a progress bar. Click a lesson to see its quests as a path, top to
+bottom in the order their prerequisites allow, with lines between quests of
+the lesson. Small icons under a quest's title point to a quest it needs from
+another lesson (purple frame) or a recommended quest of another mod (blue
+frame), green once done; click one to jump there. `<` and `>` page through
+the lessons; **< Lessons** or **Backspace** goes back a page.
 
-| Node colour | Meaning |
+| Node shape | Quest |
 |---|---|
-| Green | Done (a mod node: every quest done) |
-| Yellow | Available: every prerequisite done |
+| Square | Item quest: obtain or craft an item |
+| Circle | Task quest: place, build, interact, use, checklist, visit a dimension, advancement, read |
+| Star | The lesson's milestone: its last core quest |
+| Hexagon | Boss: defeat a creature |
+
+| Frame colour | Meaning |
+|---|---|
+| Green | Done |
+| Yellow | Available: every core prerequisite done |
 | Grey | Locked |
 
-The ring around a mod node shows the share of its quests done.
+Side quests and reference pages have italic titles.
+
+Click a quest for its card: icon, title, status, the lesson goal, the
+description, the checklist with its ticks (click a reading task to tick it
+off), the recipe, the quests it needs and unlocks and the linked quests of
+other mods (click any to open it), and the **Ask tutor**, **Show in JEI** and
+(for a reading quest) **Mark done** buttons. The mouse wheel scrolls the
+chapter list, the chapter page, the path and the card.
+
+**Continue** opens the next available quest: the first available core quest of
+the open chapter in lesson order, else of the other chapters in list order,
+else the first available side quest or reference page. **Pin** shows that
+quest in the top left corner of the game screen. The book reopens where it
+was left in this world.
+
+**Pack map** (under the chapter list) shows one node per mod with the links
+between mods: drag to pan, scroll to zoom, click a mod to open its chapter. The
+ring around a mod node shows the share of its quests done. The search box and
+the **Available** filter fade everything else.
+
+| Key | What it does |
+|---|---|
+| **K** | Open or close the quest book |
+| **Pin the current objective** (not bound; set it in Controls) | Show or hide the objective in the top left corner |
+| **Backspace** (in the book) | Go back a page |
 
 | Command | What it does |
 |---|---|
@@ -94,6 +128,7 @@ The ring around a mod node shows the share of its quests done.
 |---|---|
 | `config/mctutor/quests/<fingerprint>.json` | The quest graph for one mod set |
 | `config/mctutor/progress/<world>/<player>.json` | Completed quests and checklist tasks for one world and player |
+| `config/mctutor/book/<world>.json` | Where the quest book was left in one world, and whether the objective is pinned |
 
 A graph is saved per mod set (the `ModpackFingerprint` of mod ids and
 versions). When the mod list changes, the most recent graph is updated: only

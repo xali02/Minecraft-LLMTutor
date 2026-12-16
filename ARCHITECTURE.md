@@ -10,8 +10,9 @@ advancement tree is read from the integrated server.
 |---|---|
 | `quest` | The quest graph and its generation, with no client classes (GameTests use it on the server) |
 | `client/quest` | `QuestClient` (join trigger, background builds, progress), `ProgressTracker`, `QuestWriter` (LLM pass), `QuestToast`, `JeiBridge` |
-| `client/screen` | `QuestScreen`: pack map, chapter view, detail panel |
-| `client` | `ClientKeys`: the K key binding and the inventory button |
+| `client/screen` | The quest book: `QuestScreen` (frame, chapter list, chapter and lesson pages), `QuestCard`, `PackMapView`, `QuestHud` (pinned objective), `BookMemory` (last position per world) |
+| `client/book` | Quest book logic with no rendering: `BookIndex`, `LessonPath`, `NodeShape`, `ContinueRule`, `BookState` and `BookStore`, `TextWrap`, `QuestText` |
+| `client` | `ClientKeys`: the K key binding, the objective key and the inventory button |
 | `client/command` | `/aitutor` (questions, `quests rebuild [modid]`), `/mctutor export\|query`, `/mctutordebug` |
 | `client/context` | Game context collection: inventory, position, mods, `ModpackFingerprint`, `AdvancementCollector`, `ActivityRecorder` |
 | `client/knowledge` | Knowledge pack export (recipes, tags, advancement tree), `KnowledgeIndex`, `RecipeChain` |
@@ -49,7 +50,9 @@ the same milestone has the same id after a rebuild. Kinds:
 `QuestRole` is `CORE`, `SIDE` or `REFERENCE` (the default for `READ`, else
 `CORE`). Only a core prerequisite locks a quest. A graph file written before
 roles existed reads with the default roles. `QuestStore` and `ProgressStore`
-read and write the JSON files.
+read and write the JSON files. The chapter id `mctutor_main_path`
+(`Chapter.MAIN_PATH_ID`) is reserved for the main path chapter, which the
+quest book lists in its own group.
 
 ### Typed tutorials (`TutorialPlan`)
 
@@ -235,16 +238,51 @@ Links to other mods' quests never lock a quest.
 
 ## Quest screen
 
-`QuestScreen` shows one section of a chapter at a time (`<` and `>` page
-through them), laid out in columns by prerequisite depth. Quests the section
-needs from other sections, and linked quests of other mods (blue), are drawn
-as faded nodes in a column to the left; clicking one opens its chapter and
-section. With no quest selected, the detail panel shows the section's name and
-intro and the chapter summary. For a quest it shows the description (How,
-Guide and Next lines in their own colours), the recipe, the prerequisites, the
-quests of the chapter it unlocks, the recommended quests of other mods and the
-quests of other mods that use this one. The mouse wheel over the panel scrolls
-it; its buttons stay at the bottom.
+`QuestScreen` draws a book. The left page lists the chapters in the groups of
+`BookIndex.groups`: "Main path" with the `Chapter.MAIN_PATH_ID` chapter when
+the graph has it, then "Mods" by title. The right page is one of three pages:
+
+- **Chapter**: icon, title, progress and summary, then the lessons
+  (`Chapter.views()`: the sections, or one lesson of every quest in a chapter
+  without sections), each with its milestone's icon, its goal (else its intro,
+  else its quest count) and a progress bar.
+- **Lesson**: the lesson's quests as a path (`LessonPath`) beside a card. One
+  quest per row, each below the lesson quests it needs, keeping the lesson's
+  order and following a chain where the prerequisites form one; the rows swing
+  in a zig-zag of three steps. A prerequisite in the row above is a short
+  line; one further up runs down a gutter lane left of the path (a lane is
+  shared by lines whose rows do not overlap or that leave the same quest; at
+  most 4 lanes). Lines are drawn before nodes and titles, and titles sit right
+  of the nodes, so no line crosses text. Prerequisites outside the lesson and
+  the `QuestGraph.questLinks` into a quest are badges under its title (up to
+  3, then "+n"); a badge opens its quest's lesson. `NodeShape` picks the
+  outline: a square for `OBTAIN_ITEM` and `CRAFT_ITEM`, a hexagon for
+  `KILL_ENTITY`, a star for the lesson's milestone (its last core quest on the
+  path) and a circle for any other quest; the frame colour is the status.
+  Titles wrap to two lines (`TextWrap`).
+- **Pack map** (`PackMapView`): one node per chapter at its map position with
+  the mod edges; drag to pan, scroll to zoom.
+
+`QuestCard` draws the selected quest: status and role, what to do in the
+game's names, the lesson goal, the description as paragraphs (`QuestText`:
+How, Guide and Next lines with their labels), the checklist (a `READ` task is
+ticked off by a click), the recipe, and the quests it needs and unlocks and
+those of other mods linked to it, each opening its quest. Its buttons (Ask
+tutor, Show in JEI, Mark done) stay at the bottom. With no quest selected, it
+shows the lesson's goal, concept (intro) and milestone. The mouse wheel
+scrolls the chapter list, the chapter page, the path and the card.
+
+`ContinueRule` picks where Continue goes: the first available core quest of
+the open chapter, lesson by lesson in path order, else of the other chapters
+in sidebar order; else the first available side or reference quest the same
+way. `BookMemory` keeps a `BookState` (page, chapter, lesson name and index,
+quest, pin) per world in `config/mctutor/book/<world>.json`, written when the
+book closes. On reopening, `BookState.resolve` follows the selected quest to
+its current lesson, else finds the lesson by name, else by index; with
+nothing saved the book opens at the Continue target. `QuestHud` is a HUD
+overlay that shows the Continue target in the top left corner while the pin is
+on (not with F1 or F3); the book's Pin button and the `TOGGLE_OBJECTIVE` key
+(not bound by default) switch it.
 
 ## Mod guides
 

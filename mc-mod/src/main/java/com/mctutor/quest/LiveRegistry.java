@@ -1,6 +1,9 @@
 package com.mctutor.quest;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.Set;
@@ -54,5 +57,20 @@ public record LiveRegistry(Set<String> dimensions, Set<String> advancements) imp
     {
         ResourceLocation key = ResourceLocation.tryParse(id);
         return key != null && ForgeRegistries.ENTITY_TYPES.containsKey(key);
+    }
+
+    @Override
+    public boolean placeable(String id)
+    {
+        Block block = block(id) ? ForgeRegistries.BLOCKS.getValue(ResourceLocation.tryParse(id)) : null;
+        return block != null && block.asItem() != Items.AIR;
+    }
+
+    @Override
+    public boolean blockState(String id, String property, String value)
+    {
+        Block block = block(id) ? ForgeRegistries.BLOCKS.getValue(ResourceLocation.tryParse(id)) : null;
+        Property<?> found = block == null ? null : block.getStateDefinition().getProperty(property);
+        return found != null && found.getValue(value).isPresent();
     }
 }

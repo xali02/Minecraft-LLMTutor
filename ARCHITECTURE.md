@@ -9,15 +9,15 @@ advancement tree is read from the integrated server.
 | Package | Responsibility |
 |---|---|
 | `quest` | The quest graph and its generation, with no client classes (GameTests use it on the server) |
-| `client/quest` | `QuestClient` (join trigger, background builds, progress), `ProgressTracker`, `QuestWriter` (LLM pass), `QuestToast`, `JeiBridge` |
+| `client/quest` | `QuestClient` (join trigger, background builds, progress), `ProgressTracker`, `QuestWriter` (tutorial pass in the background), `QuestToast`, `JeiBridge` (recipe view, recipe catalysts) |
 | `client/screen` | `QuestScreen`: pack map, chapter view, detail panel |
 | `client` | `ClientKeys`: the K key binding and the inventory button |
 | `client/command` | `/aitutor` (questions, `quests rebuild [modid]`), `/mctutor export\|query`, `/mctutordebug` |
 | `client/context` | Game context collection: inventory, position, mods, `ModpackFingerprint`, `AdvancementCollector`, `ActivityRecorder` |
 | `client/knowledge` | Knowledge pack export (recipes, tags, advancement tree), `KnowledgeIndex`, `RecipeChain` |
-| `client/engine` | `DeepSeekClient`, `EngineConfig`, `ToolLoop`, `AnswerService`, `TutorEngine` (entry for `/aitutor`), lookup tools |
+| `client/engine` | `DeepSeekClient`, `EngineConfig`, `TutorialModel` (the model as the tutorial pass uses it), `ToolLoop`, `AnswerService`, `TutorEngine` (entry for `/aitutor`), lookup tools |
 | `knowledge` | `Bm25Index`, `ModKnowledgeBase` (one document per item, block, creature and mod, from the registries and recipes of the client or server level), `ModCapabilities` (registry profile of a mod) |
-| `knowledge/guide` | Mod guides: `GuideParser`, `GuideLibrary` (folders, BM25 search, tutorials), `Tutorial` (progression tutorial of a guide folder), `ModGuides` (bundled and config folders, installed-mod filter) |
+| `knowledge/guide` | Mod guides: `GuideParser`, `GuideLibrary` (folders, BM25 search), `ModGuides` (bundled and config folders, installed-mod filter) |
 | `gametest` | In-world GameTests |
 
 ## Quest graph (`quest`)
@@ -53,25 +53,31 @@ read and write the JSON files.
 
 ### Typed tutorials (`TutorialPlan`)
 
-`TutorialPlan { mod, lessons[] }` is a mod's tutorial as JSON: each lesson has a
-`name`, a `goal`, a `concept` and ordered `steps`; each step a `kind` (a
-`QuestKind` name or a short form: `obtain`, `craft`, `visit`, `advancement`,
-`use`, `kill`, `read`, `place`, `build`, `interact`, `checklist`), a `target`,
-and optionally `count`, `with`, `title`, `note`, `role` (`core`, `side`,
-`reference`), `icon`, `milestone`, `tasks[]` and `pattern { state, neighbours[] }`.
-An unknown kind, role or side is a parse error. `toQuests()` turns the steps
-into quests, each needing the core step before it (across lessons too), and
+`TutorialPlan { mod, summary, lessons[] }` is a mod's tutorial as JSON: each
+lesson has a `name`, a `goal`, a `concept` and ordered `steps`; each step a
+`kind` (a `QuestKind` name or a short form: `obtain`, `craft`, `visit`,
+`advancement`, `use`, `kill`, `read`, `place`, `build`, `interact`,
+`checklist`), a `target`, and optionally `count`, `with`, `title`, `note`,
+`role` (`core`, `side`, `reference`), `icon`, `milestone`, `tasks[]` and
+`pattern { state, neighbours[] }`. An unknown kind, role or side is a parse
+error; `toJson()` writes the same form back. `toQuests()` turns the steps into
+quests, each needing the core step before it (across lessons too), and
 `toSections()` gives one section per lesson with the concept as intro and the
-goal. `problems()` reports lessons without a name, goal or steps, more than one
-milestone in a lesson, repeated steps, and every id `QuestValidator` does not
-find in the game (targets, `with` items, pattern blocks, task targets and
-icons). The plan holds no ids of its own: they come from whatever produced it.
+goal; `fromChapter()` reads a chapter back as a plan (its sections as
+lessons). `problems()` reports lessons without a name, goal or steps, more
+than one milestone in a lesson, repeated steps, and every id `QuestValidator`
+does not find in the game (targets, `with` items, pattern blocks, task targets
+and icons). The plan holds no ids of its own: they come from whatever produced
+it. `QuestValidator` also checks that a placed or built block is one an item
+places and that a build pattern's block states exist.
 
 ### Step A: offline skeleton
 
 `LivePackInputs` reads the mod list (with mandatory mods.toml dependencies),
-items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
-(the `forge:bosses` tag, or monsters with at least 150 health) into
+items (with the block each places), recipes (`RecipeExporter`), tags,
+advancements, dimensions, bosses (the `forge:bosses` tag, or monsters with at
+least 150 health), the block-state properties of every placeable block, and
+the station of each recipe type as the game reports it (below) into
 `PackInputs`. `SkeletonBuilder` then:
 
 - picks content mods: not Minecraft, Forge or MCTutor, not in
@@ -96,10 +102,13 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   quests is topped up with lower-scored items. An item an advancement already
   shows is left out. The station of a picked item (below) is added when no
   picked quest provides it;
-- finds each recipe type's station (`Stations`): the block that runs it, from
-  `resources/quest/stations.txt` (vanilla furnaces, Create, Farmer's Delight,
-  Botania, Tinkers' Construct), else an item of the type's mod whose id
-  contains the type's stem (milling finds the millstone), machines first;
+- finds each recipe type's station (`Stations`), from the game first: JEI's
+  recipe catalysts for the type when JEI runs (`JeiBridge.catalysts`, keeping
+  the type's own mod's catalysts when it has any), merged with the item most
+  of the type's recipes show as their toast symbol (the crafting table, which
+  every recipe shows by default, is no station). A type the game says nothing
+  about falls back to an item of the type's mod whose id contains the type's
+  stem (milling finds the millstone), machines first; plain crafting has none;
 - links prerequisites: every quest provides an item (an item quest its
   target; an advancement the item it shows, when that is the mod's own and not
   used by every mod). Quest B needs the providers of the items in its
@@ -123,16 +132,13 @@ items, recipes (`RecipeExporter`), tags, advancements, dimensions and bosses
   are ordered after the sections they need, a prerequisite still in a later
   section moves into the earliest section that needs it, and sections above
   20 are cut in depth order, so no quest needs one of a later section;
-- builds a mod with a progression tutorial (`Tutorial`, below) from it
-  instead: its steps are the item quests, with the mod's dimensions, bosses
-  and advancements as above and any missing station. A step's note opens its
-  quest (or the advancement that shows its item). An advancement that is a
-  step does not follow the advancement tree, since a mod's tree is often one
-  display chain; within a stage, a step that needs nothing of its own stage
-  follows the step before it. Each stage is a section with its prose as intro;
-  other quests join the stage of their latest prerequisite, and the stages
-  keep their order wherever their prerequisites allow
-  (`Sections.stages`, `flowForward` keeping order);
+- reads each section as a path (`Sections.lessonPaths`): a quest with no
+  prerequisite inside its own section follows the section's quest before it.
+  Every recipe and station prerequisite stays, nothing links across sections,
+  and the first quest of a section is left as it is. A small chapter is one
+  section named after the mod, and every section gets a goal from its
+  milestone, its deepest core quest (`Sections.withGoals`: "Get Mechanical
+  Press", "Earn the advancement ...");
 - writes the tutorial text (`TutorialText`): the advancement's own text, a
   `How:` line (the station and ingredients by name), a `Guide:` line and a
   `Next:` line (the quests that need this one, or what the item makes, dyed
@@ -170,37 +176,75 @@ weighted by the link count and naming the items (a declared dependency keeps
 `ADDON_OF` and takes the concrete reason). Links are recomputed on every
 build and update; recipe chains are cached per build.
 
-### Step B: LLM pass
+### Step B: tutorial pass
 
-`ChapterWriter` rewrites a chapter one section per model call. Each call gets
-the section's skeleton quests in recipe order (each with its skeleton text, the
-quests it unlocks and the station that makes its item), up to 10 other
-candidates of the mod, and two kinds of retrieved knowledge:
+`TutorialWriter` writes one mod's chapter as a `TutorialPlan`; every content
+mod goes through the same steps:
 
-- up to four mod guide passages (BM25 over the notes written from each mod's
-  wiki, CurseForge page and mcmod.cn, that mod only), searched by the chapter,
-  section and quest titles, each with its source page;
-- `ModKnowledgeBase` documents for every quest target: what the game's
-  registries and recipes say about it (how it is made, what uses it, which tool
-  mines it), so mods without a guide still get grounded text.
+1. Facts (`TutorialFacts`), all read from the game: the mod's recipe types
+   with their stations (marked when guessed from the name), its items (the
+   best-ranked 140, then machines, one per colour or wood family, stations and
+   the draft's items; each with its marks, up to two recipes and how many
+   recipes use it), the block states of its machines, its advancements (with
+   parent and the item shown), dimensions, bosses and the small tags its
+   recipes use. The skeleton chapter goes along as a draft.
+2. An outline call: the model gets the facts, the draft, the guide's table of
+   contents and its overview passages, and names 3 to 12 lessons, each with a
+   goal, search words and the ids it is about. An unusable outline falls back
+   to the skeleton's sections.
+3. Retrieval per lesson: the mod's guide passages that best match the
+   lesson's name, search words and the names of its ids (each passage shown
+   once), and the `ModKnowledgeBase` documents of its ids.
+4. A plan call: the whole chapter as `TutorialPlan` JSON (JSON mode, up to
+   8000 tokens). The rules ask for steps that check what a lesson teaches
+   (place or build a machine, interact to use it, obtain or craft materials),
+   build patterns of touching blocks with listed states only, one milestone
+   last per lesson, and ids only from the facts, draft, passages and
+   documents. The answer is checked with `TutorialPlan.problems()`, against
+   the ids it was given, and for lesson size (a lesson fits one page);
+   problems are listed back for up to two correction rounds.
+5. A plan that still has problems loses the steps at fault when at least 60%
+   of its steps remain; otherwise the skeleton chapter stays.
+6. `PlanOrder` puts every step after the steps that give what it needs (the
+   item's stations and the parts of its main recipe, the block's item, the
+   item used on a block, a build's neighbour blocks; a provider in a later
+   lesson moves into the lesson that needs it), turns a side step a core step
+   needs into a core step and a page to read into a reference step, and puts
+   each lesson's milestone last (steps that need it start the next lesson).
+   `PlanOrder.fit` then makes every lesson 2 to 8 steps in its own order: a
+   shorter one joins the next lesson, a longer one is cut into even parts, the
+   last part keeping the goal and milestone.
+   The chapter's quests and sections come from the plan, with titles for
+   untitled steps, the item that places a block as its step's icon, and the
+   `TutorialText` lines; the chapter keeps the skeleton's title, icon and map
+   position and is checked once more with `QuestValidator`.
 
-The model may reorder the quests, drop weak ones (keeping at least 60%) and add
-up to 3, and writes titles and 3 to 5 line descriptions as JSON: why the player
-wants the quest and what it unlocks, how to get it, and a tip from the guide.
-`QuestValidator` checks every target, icon and prerequisite against the
-registries and the world's dimensions and advancements. Unknown ids are
-dropped and listed back for up to two correction rounds; a section that still
-fails keeps its skeleton quests. Prerequisites are resolved across the whole
-chapter and reduced again, and the sections are put back in prerequisite order
-(`Sections.flowForward`). `QuestWriter` runs this on a background thread for
-every chapter still marked `skeleton` whose mod has no tutorial (a tutorial
-chapter keeps its quests and the tutorial's words), one mod at a time, saving after each,
-so a large pack is written across sessions while the player plays. The
-knowledge-base facts are read on the main thread before the worker starts.
+`TutorialPass` adds the cache: an accepted plan is saved in
+`config/mctutor/tutorials/<modid>.json` (`TutorialCache`) under a key of the
+mod's version, a hash of its guide passages and a format number, and read back
+while the key matches, with no model call. `QuestWriter` runs the pass on a
+background thread for every chapter still marked `skeleton`, one mod at a
+time, saving the graph after each, so a large pack is written across sessions
+while the player plays; without an API key only saved plans apply. The pack
+facts and knowledge-base documents are read on the main thread before the
+worker starts. `TutorialModel` sets the model up for the pass: JSON answers,
+8000 tokens and at least 4 minutes per answer.
+
+`ChapterQuality` measures every chapter the same way: lessons with a goal,
+item quests after the quests giving their stations and parts (an advancement
+showing a station counts as giving it), non-item quests whose check can
+complete, quests with a guide passage, quests linked to no other, and lessons
+with a step other than obtaining or crafting, for mods with machines. It also
+reports, outside the score, how many lessons of 6 or more quests are at least
+3 columns deep. Its
+score is the mean of those shares; `QuestWriter` and the GameTests log it per
+chapter.
 
 ### Triggers
 
-`QuestClient` waits for the first recipe sync after login, then loads the
+`QuestClient` waits for the first recipe sync after login (and, when JEI is
+installed, up to 10 seconds more for JEI to start, so its recipe catalysts can
+name the stations), then loads the
 graph saved for the current fingerprint. Without one it updates the most
 recent graph (`QuestUpdater`: only added, removed or updated mods' chapters
 and the edges touching them), or builds the whole graph when none exists. The
@@ -256,11 +300,8 @@ loaded only if it has a `sources.md`. Each file may start with front matter
 headings and at paragraph breaks past 900 characters. The BM25 tokenizer
 splits Han text into bigrams, so Chinese questions match.
 
-A folder's `tutorial.md` (`Tutorial`) is also kept whole: each `## ` heading is
-a stage, the prose under it the stage's intro, and each line
-``- `modid:item`: note`` a step, in the order a player makes them. A user's
-`tutorial.md` replaces the bundled one. Create and Farmer's Delight have one;
-the `tutorialStepsAreRegisteredItems` GameTest checks every step id.
+A `tutorial.md` in a folder is an ordinary note: its passages are searched like
+any other, and no build step reads it separately.
 
 `mod_guides/skipped.txt` lists loaded mods left without a guide (libraries).
 The `everyLoadedModHasAGuideOrIsSkipped` GameTest fails for any other loaded

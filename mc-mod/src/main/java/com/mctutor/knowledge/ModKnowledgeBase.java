@@ -94,6 +94,17 @@ public final class ModKnowledgeBase
         return index(level);
     }
 
+    /**
+     * The text of every document by id ({@code <item>}, {@code block:<id>}, {@code entity:<id>},
+     * {@code mod:<id>}), for reading from another thread. Call on the thread that owns {@code level}.
+     */
+    public static Map<String, String> texts(Level level)
+    {
+        Map<String, String> out = new HashMap<>();
+        index(level).documents().forEach(d -> out.merge(d.id(), d.text(), (a, b) -> a + " | " + b));
+        return out;
+    }
+
     public static int size(Level level)
     {
         return index(level).size();

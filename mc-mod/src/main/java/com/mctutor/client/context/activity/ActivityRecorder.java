@@ -110,19 +110,70 @@ public final class ActivityRecorder
         LOG.append(ActivityEvent.now(ActivityType.CRAFT_ITEM, itemId.toString(), "x" + crafted.getCount()));
     }
 
-    /** Right-clicking a block (main hand only, so one click is one event). */
+    /** How long after a right-click a screen that opens counts as that block's screen. */
+    static final long SCREEN_AFTER_CLICK_MILLIS = 2000;
+    private static volatile String lastClickedBlock;
+    private static volatile long lastClickMillis;
+
+    /**
+     * Right-clicking a block (main hand only, so one click is one event): a block use, and an
+     * interaction with the held item when there is one. The client-side click is remembered so a
+     * screen that opens right after is recorded as that block's screen.
+     */
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event)
     {
-        if (event.getLevel().isClientSide() || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND
-                || !shouldTrack(event.getEntity()))
+        if (event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND || !shouldTrack(event.getEntity()))
         {
             return;
         }
         ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(event.getLevel().getBlockState(event.getPos()).getBlock());
+        if (blockId == null)
+        {
+            return;
+        }
+        if (event.getLevel().isClientSide())
+        {
+            lastClickedBlock = blockId.toString();
+            lastClickMillis = System.currentTimeMillis();
+            return;
+        }
+        LOG.append(ActivityEvent.now(ActivityType.USE_BLOCK, blockId.toString(), ""));
+        ItemStack held = event.getItemStack();
+        ResourceLocation itemId = held.isEmpty() ? null : ForgeRegistries.ITEMS.getKey(held.getItem());
+        if (itemId != null)
+        {
+            LOG.append(ActivityEvent.now(ActivityType.INTERACT, blockId.toString(), itemId.toString()));
+        }
+    }
+
+    /** A block placed by the player, with its position so a build around it can be checked. */
+    @SubscribeEvent
+    public static void onBlockPlaced(BlockEvent.EntityPlaceEvent event)
+    {
+        if (event.getLevel().isClientSide() || !(event.getEntity() instanceof Player player) || !shouldTrack(player))
+        {
+            return;
+        }
+        ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(event.getPlacedBlock().getBlock());
         if (blockId != null)
         {
-            LOG.append(ActivityEvent.now(ActivityType.USE_BLOCK, blockId.toString(), ""));
+            net.minecraft.core.BlockPos pos = event.getPos();
+            LOG.append(ActivityEvent.now(ActivityType.PLACE_BLOCK, blockId.toString(),
+                    pos.getX() + "," + pos.getY() + "," + pos.getZ()));
+        }
+    }
+
+    /** A container screen opened right after a block was right-clicked is that block's screen. */
+    @SubscribeEvent
+    public static void onScreenOpening(net.minecraftforge.client.event.ScreenEvent.Opening event)
+    {
+        String block = lastClickedBlock;
+        if (block != null && event.getNewScreen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>
+                && System.currentTimeMillis() - lastClickMillis <= SCREEN_AFTER_CLICK_MILLIS)
+        {
+            lastClickedBlock = null;
+            LOG.append(ActivityEvent.now(ActivityType.OPEN_CONTAINER, block, ""));
         }
     }
 

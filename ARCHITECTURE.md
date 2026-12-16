@@ -24,14 +24,48 @@ advancement tree is read from the integrated server.
 
 `QuestGraph { fingerprint, generatedAt, mods, chapters[], modEdges[], questLinks[] }`;
 `Chapter { modId, title, summary, icon, position, quests[], author, sections[] }`;
-`Section { name, quests[], intro }`;
-`Quest { id, title, description, icon, kind, target, prerequisites[], sources[] }`;
+`Section { name, quests[], intro, goal }`;
+`Quest { id, title, description, icon, kind, target, prerequisites[], sources[], role, tasks[], pattern }`;
+`QuestTarget { id, count, with }`;
 `ModEdge { from, to, kind, weight, reason }`;
 `QuestLink { quest, needs, reason }`. A quest id is
-`<modid>:<kind>/<target id>`, so the same milestone has the same id after a
-rebuild. Kinds: `OBTAIN_ITEM` (with a count), `CRAFT_ITEM`, `VISIT_DIMENSION`,
-`ADVANCEMENT`, `USE_BLOCK`, `KILL_ENTITY`, `READ` (ticked off by hand).
-`QuestStore` and `ProgressStore` read and write the JSON files.
+`<modid>:<kind>/<target id>` (`<with>@<block>` for an item used on a block), so
+the same milestone has the same id after a rebuild. Kinds:
+
+| Kind | Done when |
+|---|---|
+| `OBTAIN_ITEM` | the inventory holds `count` of the item |
+| `CRAFT_ITEM` | the item is crafted |
+| `VISIT_DIMENSION` | the player enters the dimension |
+| `ADVANCEMENT` | the advancement is earned |
+| `USE_BLOCK` | the block is right-clicked |
+| `KILL_ENTITY` | the creature is killed |
+| `READ` | ticked off by hand |
+| `PLACE_BLOCK` | the block is placed |
+| `BUILD` | the quest's `BuildPattern` stands in the world: the centre block (the target) with the given block-state properties, and each neighbour block touching it on its side (`ANY`, `ABOVE`, `BELOW`, `HORIZONTAL`) |
+| `INTERACT` | the item `with` is used on the block, or with no item, the block's screen is opened |
+| `CHECKLIST` | every `SubTask` (a check of any other kind) is done; tasks can finish at different times |
+
+`QuestRole` is `CORE`, `SIDE` or `REFERENCE` (the default for `READ`, else
+`CORE`). Only a core prerequisite locks a quest. A graph file written before
+roles existed reads with the default roles. `QuestStore` and `ProgressStore`
+read and write the JSON files.
+
+### Typed tutorials (`TutorialPlan`)
+
+`TutorialPlan { mod, lessons[] }` is a mod's tutorial as JSON: each lesson has a
+`name`, a `goal`, a `concept` and ordered `steps`; each step a `kind` (a
+`QuestKind` name or a short form: `obtain`, `craft`, `visit`, `advancement`,
+`use`, `kill`, `read`, `place`, `build`, `interact`, `checklist`), a `target`,
+and optionally `count`, `with`, `title`, `note`, `role` (`core`, `side`,
+`reference`), `icon`, `milestone`, `tasks[]` and `pattern { state, neighbours[] }`.
+An unknown kind, role or side is a parse error. `toQuests()` turns the steps
+into quests, each needing the core step before it (across lessons too), and
+`toSections()` gives one section per lesson with the concept as intro and the
+goal. `problems()` reports lessons without a name, goal or steps, more than one
+milestone in a lesson, repeated steps, and every id `QuestValidator` does not
+find in the game (targets, `with` items, pattern blocks, task targets and
+icons). The plan holds no ids of its own: they come from whatever produced it.
 
 ### Step A: offline skeleton
 
@@ -187,9 +221,17 @@ recipes.
 `AdvancementCollector` (`ADVANCEMENT`), the current dimension and dimension
 changes (`VISIT_DIMENSION`), and crafted items, used blocks and killed
 creatures from `ActivityRecorder` and the client crafting event
-(`CRAFT_ITEM`, `USE_BLOCK`, `KILL_ENTITY`). `ProgressEvaluator` decides what
-completed; a quest is available once its prerequisites in its own chapter are
-done. Links to other mods' quests never lock a quest.
+(`CRAFT_ITEM`, `USE_BLOCK`, `KILL_ENTITY`). `ActivityRecorder` also records
+placed blocks with their position (`PLACE_BLOCK`), the item held when a block
+is right-clicked (`INTERACT`), and a container screen that opens within 2
+seconds of a right-click as that block's screen. Placement, use and kill
+events are taken from the integrated server, so they count in single player.
+For each block placed since the last check, the tracker looks for every
+unfinished `BUILD` pattern with its centre at that block or next to it
+(`BuildPattern.matches`). Finished checklist tasks are saved as they happen
+(`ProgressEvaluator.newTasks`). `ProgressEvaluator` decides what completed; a
+quest is available once its core prerequisites in its own chapter are done.
+Links to other mods' quests never lock a quest.
 
 ## Quest screen
 

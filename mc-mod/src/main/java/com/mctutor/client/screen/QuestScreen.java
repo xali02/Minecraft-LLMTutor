@@ -283,7 +283,7 @@ public class QuestScreen extends Screen
         else if (hovered instanceof Quest q)
         {
             g.renderComponentTooltip(font, List.of(Component.literal(q.title()),
-                    Component.literal(statusText(progress.status(q))).withStyle(net.minecraft.ChatFormatting.GRAY)), mouseX, mouseY);
+                    Component.literal(statusText(progress.status(q, graph.get()))).withStyle(net.minecraft.ChatFormatting.GRAY)), mouseX, mouseY);
         }
     }
 
@@ -314,7 +314,7 @@ public class QuestScreen extends Screen
         {
             int[] p = centers.get(c.modId());
             double fraction = progress.fractionDone(c);
-            boolean anyAvailable = c.quests().stream().anyMatch(q -> progress.status(q) == QuestStatus.AVAILABLE);
+            boolean anyAvailable = c.quests().stream().anyMatch(q -> progress.status(q, graph) == QuestStatus.AVAILABLE);
             int color = fraction >= 1 ? DONE : anyAvailable ? AVAILABLE : LOCKED;
             boolean visible = matches(c) && (!availableOnly || anyAvailable);
             node(g, p[0], p[1], color, c.icon(), visible);
@@ -423,7 +423,7 @@ public class QuestScreen extends Screen
         for (Quest q : quests)
         {
             int[] p = pos.get(q.id());
-            QuestStatus status = progress.status(q);
+            QuestStatus status = progress.status(q, graph);
             int color = switch (status)
             {
                 case DONE -> DONE;
@@ -534,7 +534,7 @@ public class QuestScreen extends Screen
         Quest q = quest.get();
         g.renderItem(stack(q.icon()), x + 6, y);
         y = text(g, Component.literal(q.title()).withStyle(net.minecraft.ChatFormatting.BOLD), x + 26, y + 4, w - 20, 0xFFFFFF);
-        y = text(g, Component.literal(statusText(progress.status(q)) + " - " + goal(q)), x + 6, y + 4, w, 0xA0A0A0);
+        y = text(g, Component.literal(statusText(progress.status(q, graph)) + " - " + goal(q)), x + 6, y + 4, w, 0xA0A0A0);
         y += 2;
         for (String line : q.description().split("\n"))
         {
@@ -895,6 +895,10 @@ public class QuestScreen extends Screen
             case USE_BLOCK -> "use " + target;
             case KILL_ENTITY -> "defeat " + target;
             case READ -> "read";
+            case PLACE_BLOCK -> "place " + target;
+            case BUILD -> "build around " + target;
+            case INTERACT -> q.target().with().isEmpty() ? "open " + target : "use " + q.target().with() + " on " + target;
+            case CHECKLIST -> q.tasks().size() + " tasks";
         };
     }
 

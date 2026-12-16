@@ -176,7 +176,16 @@ public final class PlanOrder
                     members.add(i);
                 }
             }
-            ordered.add(sort(members, steps, before));
+            List<TutorialPlan.Step> sorted = new ArrayList<>(sort(members, steps, before));
+            // A milestone a cycle kept from the end is no milestone.
+            for (int k = 0; k < sorted.size() - 1; k++)
+            {
+                if (sorted.get(k).milestone())
+                {
+                    sorted.set(k, sorted.get(k).withMilestone(false));
+                }
+            }
+            ordered.add(sorted);
         }
         List<TutorialPlan.Lesson> out = new ArrayList<>();
         for (int l = 0; l < lessons; l++)
@@ -230,7 +239,7 @@ public final class PlanOrder
     /**
      * {@code members} sorted so every step follows its providers among them; among ready steps the
      * one first in the model's order goes first, and the milestone waits until no other
-     * step is left. A cycle is broken at the step first in the model's order.
+     * step is left. A cycle is broken at the step waiting for the fewest others, then the model's order.
      */
     private static List<TutorialPlan.Step> sort(List<Integer> members, List<TutorialPlan.Step> steps, List<Set<Integer>> before)
     {
@@ -247,14 +256,19 @@ public final class PlanOrder
         {
             Integer pick = null;
             Integer fallback = null;
+            long fallbackWaits = Long.MAX_VALUE;
             for (Map.Entry<Integer, Set<Integer>> e : pending.entrySet())
             {
                 int i = e.getKey();
-                if (fallback == null || key(i, steps, pending) < key(fallback, steps, pending))
+                // In a cycle, the step waiting for the fewest others goes first, so steps outside it still wait.
+                long waits = e.getValue().stream().filter(j -> !placed.contains(j)).count();
+                if (fallback == null || waits < fallbackWaits
+                        || waits == fallbackWaits && key(i, steps, pending) < key(fallback, steps, pending))
                 {
                     fallback = i;
+                    fallbackWaits = waits;
                 }
-                if (placed.containsAll(e.getValue()) && (pick == null || key(i, steps, pending) < key(pick, steps, pending)))
+                if (waits == 0 && (pick == null || key(i, steps, pending) < key(pick, steps, pending)))
                 {
                     pick = i;
                 }

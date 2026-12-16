@@ -422,14 +422,15 @@ public final class TutorialWriter
                     }
                 }
             }
-            if (lesson.steps().size() > MAX_STEPS + 2)
+            if (lesson.steps().size() > Sections.SECTION_MAX)
             {
-                out.add("lesson '" + lesson.name() + "' has " + lesson.steps().size() + " steps; split it (at most " + MAX_STEPS + ")");
+                out.add("lesson '" + lesson.name() + "' has " + lesson.steps().size() + " steps; split it (a lesson fits one page: "
+                        + "at most " + Sections.SECTION_MAX + " steps)");
             }
         }
-        if (plan.lessons().size() > MAX_LESSONS + 2)
+        if (plan.lessons().size() > 2 * MAX_LESSONS)
         {
-            out.add(plan.lessons().size() + " lessons; at most " + MAX_LESSONS);
+            out.add(plan.lessons().size() + " lessons; at most " + MAX_LESSONS + " are enough");
         }
         return out;
     }

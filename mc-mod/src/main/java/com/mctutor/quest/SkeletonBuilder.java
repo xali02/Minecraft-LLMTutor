@@ -180,25 +180,29 @@ public final class SkeletonBuilder
     }
 
     /**
-     * {@code modId}'s skeleton chapter: the selected milestones linked by recipe chains, in
-     * sections (one for a small chapter) that each carry an intro from the mod guide and a goal.
+     * {@code modId}'s skeleton chapter: the selected milestones ordered by their recipe chains, in
+     * sections (one for a small chapter) that each carry an intro from the mod guide and a goal,
+     * walked as one path ({@link Sections#chain}) like a generated tutorial.
      */
     public Chapter chapter(String modId)
     {
         List<MilestoneRanker.Candidate> all = candidates(modId);
         List<MilestoneRanker.Candidate> picked = withStations(MilestoneRanker.select(all), all);
-        List<Quest> quests = link(modId, picked);
+        Linked linked = linked(modId, picked);
         PackInputs.ModInfo mod = mods.get(modId);
         String name = mod == null ? modId : mod.name();
         String icon = all.stream().filter(c -> c.kind() == QuestKind.OBTAIN_ITEM).map(MilestoneRanker.Candidate::icon)
-                .findFirst().orElse(quests.isEmpty() ? null : quests.get(0).icon());
+                .findFirst().orElse(linked.quests().isEmpty() ? null : linked.quests().get(0).icon());
         TutorialText text = new TutorialText(this);
-        List<Chapter.Section> grouped = Sections.assign(quests, inputs, stats);
-        if (grouped.isEmpty() && !quests.isEmpty())
+        List<Chapter.Section> grouped = Sections.assign(linked.quests(), inputs, stats);
+        if (grouped.isEmpty() && !linked.quests().isEmpty())
         {
-            grouped = List.of(new Chapter.Section(name, quests.stream().map(Quest::id).toList()));
+            grouped = List.of(new Chapter.Section(name, linked.quests().stream().map(Quest::id).toList()));
         }
-        List<Chapter.Section> sections = Sections.withGoals(text.intros(modId, grouped, quests), quests);
+        // One path through the sections, as a tutorial reads; the text is written for that path.
+        Sections.Chained chained = Sections.chain(grouped, linked.quests());
+        List<Quest> quests = text.write(modId, chained.quests(), linked.leads());
+        List<Chapter.Section> sections = Sections.withGoals(text.intros(modId, chained.sections(), quests), quests);
         String summary = text.summary(modId, name, quests, sections.size());
         return new Chapter(modId, name, summary, icon, null, quests, Chapter.SKELETON, sections);
     }
@@ -252,6 +256,17 @@ public final class SkeletonBuilder
      * Cycles are broken (ancestors win, being listed first) and implied links removed.
      */
     public List<Quest> link(String modId, List<MilestoneRanker.Candidate> picked)
+    {
+        Linked linked = linked(modId, picked);
+        return new TutorialText(this).write(modId, linked.quests(), linked.leads());
+    }
+
+    /** Quests of {@link #link} before their text, and the lead line of each. */
+    record Linked(List<Quest> quests, Map<String, String> leads)
+    {
+    }
+
+    Linked linked(String modId, List<MilestoneRanker.Candidate> picked)
     {
         Map<String, String> providers = new LinkedHashMap<>();
         Map<String, String> advancementQuest = new LinkedHashMap<>();
@@ -362,7 +377,7 @@ public final class SkeletonBuilder
             quests.add(new Quest(id, c.title(), "", c.icon(), c.kind(), QuestTarget.of(c.target()),
                     reduced.getOrDefault(id, List.of()), c.sources()));
         }
-        return new TutorialText(this).write(modId, quests, leads);
+        return new Linked(quests, leads);
     }
 
     /**

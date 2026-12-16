@@ -19,7 +19,8 @@ import java.util.Set;
  * <li>lessons with a goal;</li>
  * <li>item quests that come after the quests providing their stations and parts (the item's own
  * station, the stations of machine-made parts, and the parts of its main recipe), unless the two
- * need each other;</li>
+ * need each other. A quest for the item, or one placing its block, gives an item; an advancement
+ * showing a station of the mod gives that station;</li>
  * <li>non-item quests whose check can complete: the advancement, dimension, creature or block
  * exists, a placed or built block can be placed, a checklist has tasks that can complete;</li>
  * <li>quests that carry a guide passage, and quests linked to no other;</li>
@@ -71,17 +72,25 @@ public record ChapterQuality(String modId, String author, int lessons, int withG
 
         Map<String, Quest> byId = new HashMap<>();
         chapter.quests().forEach(q -> byId.put(q.id(), q));
-        Map<String, String> provider = new HashMap<>();
         Map<String, String> itemOfBlock = new HashMap<>();
         builder.inputs().items().stream().filter(i -> !i.block().isEmpty()).forEach(i -> itemOfBlock.putIfAbsent(i.block(), i.id()));
+        // What gives an item: a quest for the item, else one that places its block.
+        Map<String, String> provider = new HashMap<>();
+        Map<String, String> itemOfQuest = new HashMap<>();
         chapter.quests().stream().filter(q -> q.kind().targetsItem()).forEach(q -> provider.putIfAbsent(q.target().id(), q.id()));
-        // An advancement gives the item it shows when that is the mod's own and not used everywhere.
-        chapter.quests().stream().filter(q -> q.kind() == QuestKind.ADVANCEMENT)
-                .filter(q -> PackInputs.namespace(q.icon()).equals(chapter.modId()) && !builder.ubiquitous(q.icon()))
-                .forEach(q -> provider.putIfAbsent(q.icon(), q.id()));
         chapter.quests().stream().filter(q -> q.kind() == QuestKind.PLACE_BLOCK || q.kind() == QuestKind.BUILD)
                 .filter(q -> itemOfBlock.containsKey(q.target().id()))
                 .forEach(q -> provider.putIfAbsent(itemOfBlock.get(q.target().id()), q.id()));
+        provider.forEach((item, quest) -> itemOfQuest.putIfAbsent(quest, item));
+        // A station may also come with an advancement that shows it, when it is the mod's own and not used everywhere.
+        Map<String, String> stationProvider = new HashMap<>(provider);
+        chapter.quests().stream().filter(q -> q.kind() == QuestKind.ADVANCEMENT && q.icon() != null)
+                .filter(q -> PackInputs.namespace(q.icon()).equals(chapter.modId()) && !builder.ubiquitous(q.icon()))
+                .forEach(q ->
+                {
+                    stationProvider.putIfAbsent(q.icon(), q.id());
+                    itemOfQuest.putIfAbsent(q.id(), q.icon());
+                });
 
         int itemQuests = 0;
         int ordered = 0;
@@ -94,17 +103,17 @@ public record ChapterQuality(String modId, String author, int lessons, int withG
             itemQuests++;
             String item = q.target().id();
             Set<String> ancestors = ancestors(chapter, q.id());
+            Set<String> stations = builder.chainStations(item);
             boolean ok = true;
             for (String needed : needs(builder, item))
             {
-                String p = provider.get(needed);
+                String p = (stations.contains(needed) ? stationProvider : provider).get(needed);
                 if (p == null || p.equals(q.id()) || ancestors.contains(p))
                 {
                     continue;
                 }
-                Quest other = byId.get(p);
-                String otherItem = other.kind().targetsItem() ? other.target().id() : other.icon();
-                if (needs(builder, otherItem).contains(item))
+                String otherItem = itemOfQuest.get(p);
+                if (otherItem != null && needs(builder, otherItem).contains(item))
                 {
                     continue; // they need each other: either order is right
                 }

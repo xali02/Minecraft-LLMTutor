@@ -255,6 +255,77 @@ public final class Sections
         return out;
     }
 
+
+    /** Quests and sections after {@link #chain}. */
+    public record Chained(List<Quest> quests, List<Chapter.Section> sections)
+    {
+    }
+
+    /**
+     * The chapter as one path, the way a tutorial reads: each section's quests are put in an order
+     * that follows their prerequisites (among quests ready to go, the one whose prerequisite came
+     * last, so what a station makes follows the station; otherwise the section's order), and each
+     * quest then needs the quest before it, across sections too. Every prerequisite the quests had
+     * comes earlier on the path, so the path keeps them all. Sections must already flow forward.
+     */
+    public static Chained chain(List<Chapter.Section> sections, List<Quest> quests)
+    {
+        Map<String, Quest> byId = new LinkedHashMap<>();
+        quests.forEach(q -> byId.put(q.id(), q));
+        Map<String, Integer> placedAt = new HashMap<>();
+        List<String> path = new ArrayList<>();
+        List<Chapter.Section> outSections = new ArrayList<>();
+        for (Chapter.Section section : sections)
+        {
+            List<String> pending = new ArrayList<>(section.quests().stream().filter(byId::containsKey).toList());
+            java.util.Set<String> inSection = new java.util.HashSet<>(pending);
+            List<String> ordered = new ArrayList<>();
+            while (!pending.isEmpty())
+            {
+                String pick = null;
+                int pickScore = Integer.MIN_VALUE;
+                for (String id : pending)
+                {
+                    List<String> pres = byId.get(id).prerequisites();
+                    boolean ready = pres.stream().noneMatch(p -> inSection.contains(p) && !placedAt.containsKey(p));
+                    if (!ready)
+                    {
+                        continue;
+                    }
+                    int score = pres.stream().mapToInt(p -> placedAt.getOrDefault(p, -1)).max().orElse(-1);
+                    if (pick == null || score > pickScore)
+                    {
+                        pick = id;
+                        pickScore = score;
+                    }
+                }
+                if (pick == null)
+                {
+                    pick = pending.get(0); // a cycle: keep the section's order
+                }
+                pending.remove(pick);
+                placedAt.put(pick, path.size());
+                path.add(pick);
+                ordered.add(pick);
+            }
+            if (!ordered.isEmpty())
+            {
+                outSections.add(new Chapter.Section(section.name(), ordered, section.intro(), section.goal()));
+            }
+        }
+        // Quests no section lists keep their place after the path.
+        byId.keySet().stream().filter(id -> !placedAt.containsKey(id)).forEach(path::add);
+        List<Quest> out = new ArrayList<>();
+        for (int i = 0; i < path.size(); i++)
+        {
+            Quest q = byId.get(path.get(i));
+            List<String> pres = i == 0 ? List.of() : List.of(path.get(i - 1));
+            out.add(new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(), pres, q.sources(), q.role(),
+                    q.tasks(), q.pattern()));
+        }
+        return new Chained(out, outSections);
+    }
+
     /**
      * {@code sections} with a goal each: a section that has none gets one from its milestone, the
      * deepest core quest of the section (the last listed of equal depth), so every lesson says

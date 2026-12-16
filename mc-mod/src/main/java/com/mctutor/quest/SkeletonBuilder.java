@@ -38,6 +38,7 @@ public final class SkeletonBuilder
 
     private final GuideHowTo.Search guides;
     private final Stations stations;
+    private final QuestSettings settings;
 
     public SkeletonBuilder(PackInputs inputs)
     {
@@ -47,8 +48,15 @@ public final class SkeletonBuilder
     /** @param guides mod guide search; each quest gets a how-to sentence from the passage that names it */
     public SkeletonBuilder(PackInputs inputs, GuideHowTo.Search guides)
     {
+        this(inputs, guides, QuestSettings.DEFAULTS);
+    }
+
+    /** @param settings quest graph settings: whether a built or updated graph has the main path ({@link MainPath}) */
+    public SkeletonBuilder(PackInputs inputs, GuideHowTo.Search guides, QuestSettings settings)
+    {
         this.inputs = inputs;
         this.guides = guides;
+        this.settings = settings == null ? QuestSettings.DEFAULTS : settings;
         this.stats = new RecipeStats(inputs.recipes(), inputs.tags());
         this.stations = new Stations(inputs);
         KnowledgeManifest manifest = new KnowledgeManifest(KnowledgeManifest.SCHEMA_VERSION, "quest-build", "", "1.20.1",
@@ -70,6 +78,11 @@ public final class SkeletonBuilder
     public Stations stations()
     {
         return stations;
+    }
+
+    public QuestSettings settings()
+    {
+        return settings;
     }
 
     RecipeStats stats()
@@ -141,7 +154,10 @@ public final class SkeletonBuilder
         });
     }
 
-    /** The whole graph; chapters keep the map positions they had in {@code previous}, if given. */
+    /**
+     * The whole graph; chapters keep the map positions they had in {@code previous}, if given. With
+     * {@link QuestSettings#mainPath()} on, the main path chapter is built from the mod chapters.
+     */
     public QuestGraph build(String fingerprint, String generatedAt, QuestGraph previous)
     {
         Set<String> content = contentMods();
@@ -158,8 +174,9 @@ public final class SkeletonBuilder
         chapters.forEach(c -> withChapter.add(c.modId()));
         List<QuestLink> links = CrossLinks.compute(chapters, this);
         List<ModEdge> edges = ModEdges.withQuestLinks(ModEdges.compute(inputs, withChapter), links, chapters);
-        return new QuestGraph(fingerprint, generatedAt, modVersions(), MapLayout.place(chapters, edges,
+        QuestGraph graph = new QuestGraph(fingerprint, generatedAt, modVersions(), MapLayout.place(chapters, edges,
                 savedPositions(previous)), edges, links);
+        return MainPath.apply(graph, settings.mainPath());
     }
 
     public Map<String, String> modVersions()

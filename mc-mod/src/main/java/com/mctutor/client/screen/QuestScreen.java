@@ -912,7 +912,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
 
     private void renderMapPage(GuiGraphics g, QuestGraph graph, QuestProgress progress)
     {
-        String header = "Pack map · " + graph.chapters().size() + " mods · " + progress.doneIn(graph) + "/" + graph.questCount()
+        String header = "Pack map · " + com.mctutor.quest.MainPath.modChapters(graph.chapters()).size() + " mods · " + progress.doneIn(graph) + "/" + graph.questCount()
                 + " quests done";
         int hx = chapterId != null ? cx0 + 54 : cx0 + 2;
         g.drawString(font, TextWrap.ellipsize(header, cx1 - hx, font::width), hx, bodyTop + 4, WHITE, false);

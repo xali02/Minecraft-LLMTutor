@@ -181,7 +181,7 @@ public final class QuestValidator
             case ADVANCEMENT -> registry.advancement(id);
             case USE_BLOCK, PLACE_BLOCK, BUILD, INTERACT -> registry.block(id);
             case KILL_ENTITY -> registry.entity(id);
-            case READ, CHECKLIST -> true;
+            case READ, CHECKLIST, COMPLETE_QUEST -> true;
         };
         if (!known)
         {
@@ -211,6 +211,13 @@ public final class QuestValidator
             for (Quest quest : chapter.quests())
             {
                 out.addAll(problems(quest, ids, registry));
+                // A quest that points at another quest needs that quest, in another chapter, to exist.
+                if (quest.kind() == QuestKind.COMPLETE_QUEST
+                        && (graph.chapterOf(quest.target().id()).filter(c -> !c.modId().equals(chapter.modId())).isEmpty()
+                        || graph.quest(quest.target().id()).map(q -> q.kind() == QuestKind.COMPLETE_QUEST).orElse(true)))
+                {
+                    out.add(quest.id() + ": no quest " + quest.target().id() + " in another chapter to complete");
+                }
             }
         }
         return out;

@@ -4,11 +4,13 @@ import com.mctutor.MCTutorMod;
 import com.mctutor.client.context.ModEntry;
 import com.mctutor.client.context.ModpackFingerprint;
 import com.mctutor.quest.LivePackInputs;
+import com.mctutor.quest.MainPath;
 import com.mctutor.quest.PackInputs;
 import com.mctutor.quest.ProgressStore;
 import com.mctutor.quest.Quest;
 import com.mctutor.quest.QuestGraph;
 import com.mctutor.quest.QuestProgress;
+import com.mctutor.quest.QuestSettings;
 import com.mctutor.quest.QuestStore;
 import com.mctutor.quest.QuestUpdater;
 import com.mctutor.quest.SkeletonBuilder;
@@ -196,8 +198,14 @@ public final class QuestClient
             Optional<QuestGraph> saved = store().load(fingerprint);
             if (saved.isPresent())
             {
-                setGraph(saved.get());
-                QuestWriter.writePending(saved.get());
+                // The main path follows the setting as it is now, so switching it needs no rebuild.
+                QuestGraph current = MainPath.apply(saved.get(), QuestSettings.load().mainPath());
+                if (!current.equals(saved.get()))
+                {
+                    WORKER.execute(() -> saveQuietly(current));
+                }
+                setGraph(current);
+                QuestWriter.writePending(current);
                 return;
             }
             QuestGraph previous = store().latest().orElse(null);
@@ -210,7 +218,7 @@ public final class QuestClient
             {
                 setGraph(previous);
             }
-            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides()), fingerprint, now()));
+            runBuild(what, inputs -> QuestUpdater.update(previous, new SkeletonBuilder(inputs, LivePackInputs.guides(), QuestSettings.load()), fingerprint, now()));
         }
         catch (IOException | RuntimeException error)
         {
@@ -232,10 +240,10 @@ public final class QuestClient
         {
             runBuild("Rebuilding the tutorial...", inputs ->
             {
-                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides());
+                SkeletonBuilder builder = new SkeletonBuilder(inputs, LivePackInputs.guides(), QuestSettings.load());
                 QuestGraph built = builder.build(fingerprint, now(), current);
                 Set<String> all = new java.util.TreeSet<>();
-                built.chapters().forEach(c -> all.add(c.modId()));
+                MainPath.modChapters(built.chapters()).forEach(c -> all.add(c.modId()));
                 return new QuestUpdater.Update(built, all, Set.of(), true);
             });
         }
@@ -243,7 +251,7 @@ public final class QuestClient
         {
             runBuild("Rebuilding the " + modId + " chapter...", inputs ->
             {
-                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides()), modId, now());
+                QuestGraph rebuilt = QuestUpdater.rebuildMod(current, new SkeletonBuilder(inputs, LivePackInputs.guides(), QuestSettings.load()), modId, now());
                 return new QuestUpdater.Update(rebuilt, rebuilt.chapter(modId).isPresent() ? Set.of(modId) : Set.of(),
                         rebuilt.chapter(modId).isPresent() ? Set.of() : Set.of(modId), false);
             });
@@ -302,7 +310,7 @@ public final class QuestClient
             setGraph(update.graph());
             LOGGER.info("Quest graph {}: {} chapters, {} quests; rebuilt {}, removed {}", update.graph().fingerprint(),
                     update.graph().chapters().size(), update.graph().questCount(), update.rebuilt(), update.removed());
-            toast.finish("Tutorial ready: " + update.graph().chapters().size() + " mods, "
+            toast.finish("Tutorial ready: " + MainPath.modChapters(update.graph().chapters()).size() + " mods, "
                     + update.graph().questCount() + " quests");
             QuestWriter.write(update.graph(), update.rebuilt());
         }));
@@ -320,6 +328,18 @@ public final class QuestClient
             return server.getAdvancements().getAllAdvancements();
         }
         return mc.getConnection().getAdvancements().getAdvancements().getAllAdvancements();
+    }
+
+    static void saveQuietly(QuestGraph toSave)
+    {
+        try
+        {
+            store().save(toSave);
+        }
+        catch (IOException error)
+        {
+            LOGGER.warn("Could not save the quest graph", error);
+        }
     }
 
     /** Replaces the current graph (main thread). */

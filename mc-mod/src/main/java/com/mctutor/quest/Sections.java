@@ -354,7 +354,7 @@ public final class Sections
             case PLACE_BLOCK -> "Place " + title;
             case BUILD -> "Build " + title;
             case USE_BLOCK, INTERACT -> "Use " + title;
-            case CHECKLIST -> "Finish " + title;
+            case CHECKLIST, COMPLETE_QUEST -> "Finish " + title;
             case READ -> "Read " + title;
             case VISIT_DIMENSION, KILL_ENTITY -> title;
         };

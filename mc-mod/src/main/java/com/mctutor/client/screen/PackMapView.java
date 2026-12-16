@@ -2,6 +2,7 @@ package com.mctutor.client.screen;
 
 import com.mctutor.client.book.NodeShape;
 import com.mctutor.quest.Chapter;
+import com.mctutor.quest.MainPath;
 import com.mctutor.quest.ModEdge;
 import com.mctutor.quest.Quest;
 import com.mctutor.quest.QuestGraph;
@@ -64,7 +65,7 @@ final class PackMapView
         g.pose().translate(ox, oy, 0);
         g.pose().scale((float) zoom, (float) zoom, 1);
         Map<String, int[]> centers = new HashMap<>();
-        for (Chapter c : graph.chapters())
+        for (Chapter c : MainPath.modChapters(graph.chapters()))
         {
             centers.put(c.modId(), new int[]{c.position().x() * MAP_DX, c.position().y() * MAP_DY});
         }
@@ -83,7 +84,7 @@ final class PackMapView
                 BookDraw.line(g, a[0], a[1], b[0], b[1], 1 + (int) Math.round(e.weight() * 3), color);
             }
         }
-        for (Chapter c : graph.chapters())
+        for (Chapter c : MainPath.modChapters(graph.chapters()))
         {
             int[] p = centers.get(c.modId());
             double fraction = progress.fractionDone(c);
@@ -100,7 +101,7 @@ final class PackMapView
             g.drawCenteredString(font, title, p[0], ty, shown ? 0xFFFFFF : 0x707070);
         }
         g.pose().popPose();
-        for (Chapter c : graph.chapters())
+        for (Chapter c : MainPath.modChapters(graph.chapters()))
         {
             int[] p = centers.get(c.modId());
             int sx = (int) Math.round(ox + p[0] * zoom);

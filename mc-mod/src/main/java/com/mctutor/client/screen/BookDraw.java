@@ -286,6 +286,8 @@ final class BookDraw
             case BUILD -> "Build around " + t;
             case INTERACT -> target.with().isEmpty() ? "Open " + t : "Use " + name(target.with()) + " on " + t;
             case CHECKLIST -> "Finish " + tasks + (tasks == 1 ? " task" : " tasks");
+            case COMPLETE_QUEST -> "Complete " + com.mctutor.client.quest.QuestClient.graph().flatMap(g -> g.quest(target.id()))
+                    .map(Quest::title).orElse(target.id());
         };
     }
 
@@ -311,6 +313,7 @@ final class BookDraw
             case BUILD -> "build around " + target;
             case INTERACT -> q.target().with().isEmpty() ? "open " + target : "use " + q.target().with() + " on " + target;
             case CHECKLIST -> q.tasks().size() + " tasks";
+            case COMPLETE_QUEST -> "complete quest " + target;
         };
     }
 

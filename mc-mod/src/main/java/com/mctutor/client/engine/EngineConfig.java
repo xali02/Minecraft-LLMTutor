@@ -1,5 +1,6 @@
 package com.mctutor.client.engine;
 
+import com.mctutor.quest.QuestSettings;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.slf4j.Logger;
@@ -110,10 +111,20 @@ public final class EngineConfig
             Files.createDirectories(parent);
         }
 
-        Properties properties = toProperties();
+        // Keep the keys of other settings in the same file (quests.main_path); a new file gets their defaults.
+        Properties properties = new Properties();
+        if (Files.exists(path))
+        {
+            try (InputStream in = Files.newInputStream(path))
+            {
+                properties.load(in);
+            }
+        }
+        properties.putAll(toProperties());
+        properties.putIfAbsent(QuestSettings.KEY_MAIN_PATH, Boolean.toString(QuestSettings.DEFAULTS.mainPath()));
         try (OutputStream out = Files.newOutputStream(path))
         {
-            properties.store(out, "MCTutor AI engine settings (edit by hand or in the in-game settings screen)");
+            properties.store(out, "MCTutor settings: the AI engine and the quest graph (edit by hand)");
         }
     }
 

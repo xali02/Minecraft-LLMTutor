@@ -122,6 +122,12 @@ final class QuestCard
                     .append(Component.literal(p.kind().label + ": ").withStyle(s -> s.withBold(true).withColor(label)))
                     .append(Component.literal(p.body()).withStyle(s -> s.withColor(body))), x, y, w, WHITE);
         }
+        if (q.kind() == QuestKind.COMPLETE_QUEST)
+        {
+            // A main path quest: a click opens the mod lesson it comes from.
+            y = heading(g, "From the lesson", x, y + 6);
+            y = entry(g, q.target().id(), where(q.target().id(), chapter, lessonIds), x, y, w);
+        }
         if (q.kind() == QuestKind.CHECKLIST && !q.tasks().isEmpty())
         {
             y = checklist(g, q, x, y + 6, w);

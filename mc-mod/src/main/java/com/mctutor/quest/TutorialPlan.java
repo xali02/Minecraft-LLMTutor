@@ -216,7 +216,13 @@ public record TutorialPlan(String modId, List<Lesson> lessons, String summary)
     static QuestKind kind(String name)
     {
         QuestKind alias = KIND_ALIASES.get(name.toLowerCase(Locale.ROOT));
-        return alias != null ? alias : enumValue(QuestKind.class, name, "kind");
+        QuestKind kind = alias != null ? alias : enumValue(QuestKind.class, name, "kind");
+        // A step checks the game; pointing at another quest is the main path's own kind.
+        if (kind == QuestKind.COMPLETE_QUEST)
+        {
+            throw new JsonParseException("unknown kind '" + name + "'");
+        }
+        return kind;
     }
 
     private static <E extends Enum<E>> E enumValue(Class<E> type, String name, String field)

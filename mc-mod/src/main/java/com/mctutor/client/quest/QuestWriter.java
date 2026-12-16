@@ -6,6 +6,7 @@ import com.mctutor.knowledge.ModKnowledgeBase;
 import com.mctutor.quest.Chapter;
 import com.mctutor.quest.LivePackInputs;
 import com.mctutor.quest.LiveRegistry;
+import com.mctutor.quest.MainPath;
 import com.mctutor.quest.PackInputs;
 import com.mctutor.quest.QuestGraph;
 import com.mctutor.quest.SkeletonBuilder;
@@ -103,7 +104,7 @@ public final class QuestWriter
                         {
                             if (current.chapter(written.modId()).isPresent())
                             {
-                                QuestGraph next = current.withChapter(written);
+                                QuestGraph next = MainPath.refresh(current.withChapter(written));
                                 QuestClient.setGraph(next);
                                 QuestClient.worker().execute(() -> save(next));
                             }

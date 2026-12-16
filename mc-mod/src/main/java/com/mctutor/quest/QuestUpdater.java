@@ -13,7 +13,8 @@ import java.util.TreeSet;
  * Turns the saved graph into the graph for the current mod set while touching as little as
  * possible: chapters of mods whose version did not change are kept as they are (with their LLM
  * text and map position), chapters of added or updated mods are built, chapters of removed mods
- * are dropped, and only edges touching a changed mod are recomputed.
+ * are dropped, and only edges touching a changed mod are recomputed. The main path chapter
+ * ({@link MainPath}) is built again from the result, or left out when the setting is off.
  */
 public final class QuestUpdater
 {
@@ -51,7 +52,7 @@ public final class QuestUpdater
         {
             QuestGraph graph = builder.build(fingerprint, generatedAt, previous);
             Set<String> all = new TreeSet<>();
-            graph.chapters().forEach(c -> all.add(c.modId()));
+            MainPath.modChapters(graph.chapters()).forEach(c -> all.add(c.modId()));
             return new Update(graph, all, Set.of(), true);
         }
         Map<String, String> versions = builder.modVersions();
@@ -61,7 +62,7 @@ public final class QuestUpdater
         Map<String, Chapter> chapters = new LinkedHashMap<>();
         Set<String> rebuilt = new TreeSet<>();
         Set<String> removed = new TreeSet<>();
-        for (Chapter chapter : previous.chapters())
+        for (Chapter chapter : MainPath.modChapters(previous.chapters()))
         {
             if (!content.contains(chapter.modId()))
             {
@@ -113,7 +114,7 @@ public final class QuestUpdater
         List<QuestLink> links = CrossLinks.compute(placed, builder);
         QuestGraph graph = new QuestGraph(fingerprint, generatedAt, versions, placed,
                 ModEdges.withQuestLinks(edges, links, placed), links);
-        return new Update(graph, rebuilt, removed, false);
+        return new Update(MainPath.apply(graph, builder.settings().mainPath()), rebuilt, removed, false);
     }
 
     /** {@code current} with {@code modId}'s chapter built again from the skeleton, keeping its map position. */
@@ -122,7 +123,7 @@ public final class QuestUpdater
         Chapter chapter = builder.chapter(modId);
         GridPos position = current.chapter(modId).map(Chapter::position).orElse(null);
         List<Chapter> chapters = new ArrayList<>();
-        current.chapters().stream().filter(c -> !c.modId().equals(modId)).forEach(chapters::add);
+        MainPath.modChapters(current.chapters()).stream().filter(c -> !c.modId().equals(modId)).forEach(chapters::add);
         if (!chapter.quests().isEmpty())
         {
             chapters.add(position == null ? chapter : chapter.withPosition(position));
@@ -133,7 +134,7 @@ public final class QuestUpdater
         ModEdges.compute(builder.inputs(), present).stream().filter(e -> e.touches(modId)).forEach(edges::add);
         List<Chapter> placed = MapLayout.place(chapters, edges, SkeletonBuilder.savedPositions(current));
         List<QuestLink> links = CrossLinks.compute(placed, builder);
-        return new QuestGraph(current.fingerprint(), generatedAt, current.mods(), placed,
-                ModEdges.withQuestLinks(edges, links, placed), links);
+        return MainPath.apply(new QuestGraph(current.fingerprint(), generatedAt, current.mods(), placed,
+                ModEdges.withQuestLinks(edges, links, placed), links), builder.settings().mainPath());
     }
 }

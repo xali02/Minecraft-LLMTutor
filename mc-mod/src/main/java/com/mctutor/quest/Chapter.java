@@ -11,7 +11,8 @@ import java.util.Set;
  *
  * @param icon     item id drawn for the mod on the pack map
  * @param position saved pack-map position; kept across rebuilds so the map does not move
- * @param author   {@link #SKELETON} for the offline result, {@link #LLM} once the writing pass ran
+ * @param author   {@link #SKELETON} for the offline result, {@link #LLM} once the writing pass ran,
+ *                 {@link #MAIN_PATH_AUTHOR} for the main path
  * @param sections how the quests are grouped into views; empty means one view of every quest
  */
 public record Chapter(String modId, String title, String summary, String icon, GridPos position, List<Quest> quests,
@@ -23,6 +24,8 @@ public record Chapter(String modId, String title, String summary, String icon, G
     public static final String MORE = "More";
     /** The reserved mod id of the main path chapter, which the quest book lists in its own group. */
     public static final String MAIN_PATH_ID = "mctutor_main_path";
+    /** The author of the main path chapter, which {@link MainPath} builds from the mod chapters. */
+    public static final String MAIN_PATH_AUTHOR = "main_path";
 
     /**
      * A named group of quests shown together.

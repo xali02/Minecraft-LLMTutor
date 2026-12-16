@@ -46,6 +46,7 @@ the same milestone has the same id after a rebuild. Kinds:
 | `BUILD` | the quest's `BuildPattern` stands in the world: the centre block (the target) with the given block-state properties, and each neighbour block touching it on its side (`ANY`, `ABOVE`, `BELOW`, `HORIZONTAL`) |
 | `INTERACT` | the item `with` is used on the block, or with no item, the block's screen is opened |
 | `CHECKLIST` | every `SubTask` (a check of any other kind) is done; tasks can finish at different times |
+| `COMPLETE_QUEST` | the quest whose id is the target is done (the main path's kind, below) |
 
 `QuestRole` is `CORE`, `SIDE` or `REFERENCE` (the default for `READ`, else
 `CORE`). Only a core prerequisite locks a quest. A graph file written before
@@ -53,6 +54,49 @@ roles existed reads with the default roles. `QuestStore` and `ProgressStore`
 read and write the JSON files. The chapter id `mctutor_main_path`
 (`Chapter.MAIN_PATH_ID`) is reserved for the main path chapter, which the
 quest book lists in its own group.
+
+### Main path (`MainPath`)
+
+`QuestSettings` reads `quests.main_path` from `config/mctutor.properties`
+(only `true` turns it on; a missing file or key is `false`). `EngineConfig`
+keeps the key when it writes the file and writes `quests.main_path=false` into
+a new one. With the setting off the graph has no main path chapter. With it on,
+`MainPath.apply` adds one chapter, built offline from the mod chapters and
+edges with no model call:
+
+- a lesson's milestone is its last core quest (its last quest when none is
+  core);
+- mods are ordered by their depth in the mod edges (`MapLayout.columns`:
+  `REQUIRES` and `ADDON_OF` edges, so a mod comes after the mods it builds
+  on), then by title;
+- the acts are Basics, First machines, Automation, Mid-game and Endgame. A
+  mod's first lesson lands in the act its depth sets, `start = round(2 *
+  depth / maxDepth)` (0 when no mod builds on another): base mods in Basics,
+  the deepest in Automation. Lesson `i` of `n` lands in act `start + i * (5 -
+  start) / n` (integer division), so the lessons spread evenly towards
+  Endgame and only mods with enough lessons reach the last acts;
+- each act keeps one quest per mod, the milestone of the mod's last lesson in
+  that act, in mod order. Empty acts are left out; with no milestone there is
+  no chapter.
+
+Each quest is a `COMPLETE_QUEST` quest with the milestone's id as target and
+source, its title and icon, and the objective `Finish the lesson "<lesson>" of
+<mod>.`; its id is `mctutor_main_path:complete_quest/<milestone id>`, so
+progress survives a rebuild. Each quest needs the one before it, so the
+chapter is one path; each act's goal names its mods. No mod quest needs a main
+path quest. `MainPath.problems` checks the chapter: the first quest needs
+nothing, every prerequisite is an earlier quest of the chapter, every quest is
+reachable from the first and leads to the last, and every quest points at a
+different quest of a mod chapter. `QuestValidator` reports a `COMPLETE_QUEST`
+quest whose target is no quest of another chapter, and a tutorial plan step of
+that kind is a parse error.
+
+`SkeletonBuilder` takes the settings: `build`, `QuestUpdater.update` and
+`QuestUpdater.rebuildMod` build the main path again from their result (an
+update never counts it as a removed or rebuilt mod). `QuestClient` reads the
+setting before each build and applies it to a saved graph it loads (saving the
+graph when that changes it), and `QuestWriter` rebuilds the main path after
+the tutorial pass replaces a chapter (`MainPath.refresh`).
 
 ### Typed tutorials (`TutorialPlan`)
 
@@ -278,7 +322,9 @@ unfinished `BUILD` pattern with its centre at that block or next to it
 (`BuildPattern.matches`). Finished checklist tasks are saved as they happen
 (`ProgressEvaluator.newTasks`). `ProgressEvaluator` decides what completed; a
 quest is available once its core prerequisites in its own chapter are done.
-Links to other mods' quests never lock a quest.
+Links to other mods' quests never lock a quest. A `COMPLETE_QUEST` quest is
+done in the same check as its target quest, or in the next check after the
+target was done another way (a page ticked off by hand).
 
 ## Quest screen
 
@@ -304,12 +350,15 @@ the graph has it, then "Mods" by title. The right page is one of three pages:
   `KILL_ENTITY`, a star for the lesson's milestone (its last core quest on the
   path) and a circle for any other quest; the frame colour is the status.
   Titles wrap to two lines (`TextWrap`).
-- **Pack map** (`PackMapView`): one node per chapter at its map position with
-  the mod edges; drag to pan, scroll to zoom.
+- **Pack map** (`PackMapView`): one node per mod chapter (the main path is
+  left out) at its map position with the mod edges; drag to pan, scroll to
+  zoom.
 
 `QuestCard` draws the selected quest: status and role, what to do in the
 game's names, the lesson goal, the description as paragraphs (`QuestText`:
-How, Guide and Next lines with their labels), the checklist (a `READ` task is
+How, Guide and Next lines with their labels), for a `COMPLETE_QUEST` quest
+"From the lesson" with its target quest (a click opens that quest's lesson),
+the checklist (a `READ` task is
 ticked off by a click), the recipe, and the quests it needs and unlocks and
 those of other mods linked to it, each opening its quest. Its buttons (Ask
 tutor, Show in JEI, Mark done) stay at the bottom. With no quest selected, it

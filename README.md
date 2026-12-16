@@ -19,6 +19,8 @@ mods and shows it in a quest book:
   quest of a later one. Each section opens with an intro from the mod guide
   and names its goal. With a DeepSeek API key the tutorial pass (below)
   rewrites the chapter. In the quest book each section is a lesson.
+- **Main path** (optional, off by default): one chapter that walks through the
+  installed mods' lessons in five acts (below).
 - **Links between mods**: a quest that uses another mod's milestone item shows
   that quest as recommended first. These links never lock a quest, and they are
   capped so the graph stays readable.
@@ -73,6 +75,26 @@ mod and used again, with no model call, until the mod's version or guide
 changes. Put the key in `config/mctutor.properties` of the game folder (`run/`
 in the dev runtime) as `deepseek.api_key=<key>`; `/aitutor` needs it too.
 
+### Main path
+
+Set `quests.main_path=true` in `config/mctutor.properties` to add the main
+path chapter; the default is `false`, and then the graph has no such chapter.
+The setting is read each time the graph is loaded or built (when you join a
+world, and by `/aitutor quests rebuild`), so switching it needs no rebuild.
+
+The main path is built offline from the mod chapters, with no model call and
+no text beyond titles and one-line objectives. Its acts are **Basics**,
+**First machines**, **Automation**, **Mid-game** and **Endgame**, filled with
+the mods' lesson milestones (the last core quest of each lesson). A mod comes
+after the mods it builds on (recipe use and declared dependencies). A mod's
+first lesson lands in an act set by its depth in that order (base mods in
+Basics, the deepest add-ons in Automation), and its lessons spread evenly from
+there towards Endgame. Each act holds at most one quest per mod: the milestone
+of its last lesson in that act. Each main path quest is done when its
+milestone is, needs the main path quest before it, and never locks a mod
+quest. The main path is built again whenever the graph is built or updated
+and after the tutorial pass rewrites a chapter.
+
 ## Using it
 
 Open the quest book with **K** or the **Q** button above the inventory. The
@@ -103,7 +125,8 @@ the lessons; **< Lessons** or **Backspace** goes back a page.
 Side quests and reference pages have italic titles.
 
 Click a quest for its card: icon, title, status, the lesson goal, the
-description, the checklist with its ticks (click a reading task to tick it
+description, for a main path quest the mod lesson it comes from (click it to
+open that lesson), the checklist with its ticks (click a reading task to tick it
 off), the recipe, the quests it needs and unlocks and the linked quests of
 other mods (click any to open it), and the **Ask tutor**, **Show in JEI** and
 (for a reading quest) **Mark done** buttons. The mouse wheel scrolls the
@@ -174,7 +197,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module layout.
 ```powershell
 cd mc-mod
 .\gradlew.bat build              # JUnit tests
-.\gradlew.bat runGameTestServer  # 16 in-world GameTests
+.\gradlew.bat runGameTestServer  # 17 in-world GameTests
 ```
 
 The GameTests build the graph from the mods loaded in the test server and
@@ -184,7 +207,11 @@ size hold, a changed mod set rebuilds only the changed chapter, no quest needs
 one of a later section, every quest with a
 follower names it in its Next line, every lesson has a goal, an item comes
 after the quests giving its stations and parts, every quest that is not about
-an item can complete, and at least half the quests carry a guide passage. They
+an item can complete, and at least half the quests carry a guide passage. With
+the main path switched on, the graph has a main path chapter that is one path
+from its first quest (which needs nothing) to its last, with every
+prerequisite inside the chapter, no cycle, every quest pointing at an existing
+mod quest and the mod chapters unchanged; with it off, there is none. They
 run the tutorial pass on every chapter with a scripted model: one that turns
 each draft upside down still gives items after their stations and parts and
 each lesson's milestone last, and one that names unknown ids leaves the

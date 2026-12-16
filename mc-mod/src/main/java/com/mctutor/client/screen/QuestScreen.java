@@ -1,31 +1,38 @@
 package com.mctutor.client.screen;
 
+import com.mctutor.client.ClientKeys;
+import com.mctutor.client.book.BookIndex;
+import com.mctutor.client.book.BookState;
+import com.mctutor.client.book.ContinueRule;
+import com.mctutor.client.book.LessonPath;
+import com.mctutor.client.book.NodeShape;
+import com.mctutor.client.book.TextWrap;
 import com.mctutor.client.quest.JeiBridge;
 import com.mctutor.client.quest.QuestClient;
 import com.mctutor.quest.Chapter;
-import com.mctutor.quest.ModEdge;
-import com.mctutor.quest.PrerequisiteGraph;
 import com.mctutor.quest.Quest;
 import com.mctutor.quest.QuestGraph;
 import com.mctutor.quest.QuestKind;
 import com.mctutor.quest.QuestProgress;
+import com.mctutor.quest.QuestRole;
 import com.mctutor.quest.QuestStatus;
-import com.mojang.math.Axis;
+import com.mctutor.quest.SubTask;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.Recipe;
-import net.minecraftforge.registries.ForgeRegistries;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,675 +40,201 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
- * The quest book. The pack map shows one node per mod chapter with links between mods; clicking
- * a mod opens its chapter, laid out in columns by prerequisite depth; clicking a quest opens the
- * detail panel with its description, recipe, prerequisites, sources and actions. Drag to pan,
- * scroll to zoom, like the advancements screen.
+ * The quest book: a bound book with the chapters on the left page (a "Main path" group when the
+ * graph has the main path chapter, then "Mods") and one of three pages on the right: a chapter's
+ * lessons with their progress, a lesson's quests as a path beside the selected quest's card, or
+ * the pack map. "Continue" opens the next available quest; the book reopens where it was left in
+ * this world ({@link BookMemory}), and can pin the next quest to the HUD ({@link QuestHud}).
  */
-public class QuestScreen extends Screen
+public class QuestScreen extends Screen implements QuestCard.Nav
 {
-    private static final int PANEL_WIDTH = 170;
-    private static final int TOP = 26;
-    private static final int MAP_DX = 90;
-    private static final int MAP_DY = 64;
-    private static final int QUEST_DX = 64;
-    private static final int QUEST_DY = 40;
-    private static final int NODE = 24;
+    private static final int ROW_H = 34;
+    private static final int NODE_R = 12;
+    private static final int STAR_R = 14;
+    private static final int LANE_GAP = 5;
+    private static final int LESSON_ROW = 32;
+    private static final int SIDE_ROW = 22;
+    private static final int MAX_BADGES = 3;
 
-    private static final int DONE = 0xFF3FA34D;
-    private static final int AVAILABLE = 0xFFE0B030;
-    private static final int LOCKED = 0xFF4A4A4A;
-    private static final int DIMMED = 0x80202020;
+    private static final int COVER = 0xFF5C3A1E;
+    private static final int COVER_EDGE = 0xFF2A1A0C;
+    private static final int COVER_LIGHT = 0xFF8A5A30;
+    private static final int PAGE = 0xF2201D1A;
+    private static final int SIDE_PAGE = 0xF2282420;
+    private static final int CARD = 0xF22B2723;
+    private static final int RULE = 0xFF4A3F33;
+    private static final int WHITE = 0xFFFFFF;
+    private static final int MUTED = 0xA8A090;
+    private static final int FAINT = 0x7E766C;
+    private static final int HEADING = 0xC8A878;
 
     private final Screen parent;
+    private final Hits hits = new Hits();
+    private final PackMapView map = new PackMapView();
+    /** Quest statuses and wrapped titles of the current graph and progress revision. */
+    private final Map<String, QuestStatus> statuses = new HashMap<>();
+    private final Map<String, List<String>> titles = new HashMap<>();
+    /** Whether each quest matches {@link #matchedQuery}. */
+    private final Map<String, Boolean> matched = new HashMap<>();
+    private String matchedQuery = "";
+    private final List<Button> cardButtons = new ArrayList<>();
     private EditBox search;
-    private Button availableToggle;
-    private Button back;
-    private final List<Button> detailButtons = new ArrayList<>();
 
-    private final List<Button> sectionButtons = new ArrayList<>();
-    private boolean availableOnly;
+    private BookState.Page page = BookState.Page.CHAPTER;
+    private BookState.Page beforeMap = BookState.Page.CHAPTER;
     private String chapterId;
-    private int sectionIndex;
+    private int lessonIndex;
     private String selectedQuest;
-    private double panX;
-    /** How far the detail panel's text is scrolled up, and how tall it was when last drawn. */
-    private int panelScroll;
-    private int panelContent;
-    private double panY;
-    private double zoom = 1.0;
-    private boolean dragging;
+    private boolean availableOnly;
+    private String searchText = "";
+    private int sideScroll;
+    private int pageScroll;
+    private int pathScroll;
+    private int cardScroll;
+    /** Heights of the scrolled contents when last drawn. */
+    private int sideContent;
+    private int pageContent;
+    private int pathContent;
+    private int cardContent;
+    private boolean restored;
     private int seenRevision = -1;
+    private String flash = "";
+    private long flashUntil;
+
+    // Layout, recomputed on every init: the frame, the left page (sidebar), the right page and its parts.
+    private int fx0;
+    private int fy0;
+    private int fx1;
+    private int fy1;
+    private int sx0;
+    private int sx1;
+    private int cx0;
+    private int cx1;
+    private int topY;
+    private int bodyTop;
+    private int pageTop;
+    private int bottom;
+    private int cardX0;
+    private int pathX1;
+    private int topButtonsX;
+    private int cardButtonsTop;
 
     public QuestScreen(Screen parent)
     {
-        super(Component.literal("MCTutor quests"));
+        super(Component.literal("MCTutor quest book"));
         this.parent = parent;
+    }
+
+    private void layout()
+    {
+        fx0 = 4;
+        fy0 = 4;
+        fx1 = width - 4;
+        fy1 = height - 4;
+        int ix0 = fx0 + 6;
+        int ix1 = fx1 - 6;
+        topY = fy0 + 6;
+        bottom = fy1 - 6;
+        int sideW = Mth.clamp((ix1 - ix0) / 4, 76, 120);
+        sx0 = ix0;
+        sx1 = ix0 + sideW;
+        cx0 = sx1 + 8;
+        cx1 = ix1;
+        bodyTop = topY + 22;
+        pageTop = bodyTop + 20;
+        int cardW = Mth.clamp((cx1 - cx0) * 9 / 20, 130, 220);
+        cardX0 = cx1 - cardW;
+        pathX1 = cardX0 - 4;
     }
 
     @Override
     protected void init()
     {
-        search = new EditBox(font, 8, 4, 140, 16, Component.literal("Search"));
+        layout();
+        titles.clear();
+        if (!restored)
+        {
+            restore();
+        }
+        search = new EditBox(font, sx0 + 1, topY + 1, sx1 - sx0 - 2, 16, Component.literal("Search"));
         search.setHint(Component.literal("Search quests"));
-        search.setResponder(text -> rebuildDetailButtons());
+        search.setValue(searchText);
+        search.setResponder(text -> searchText = text);
         addRenderableWidget(search);
-        availableToggle = addRenderableWidget(Button.builder(toggleLabel(), b ->
+
+        int x = cx1;
+        x = topButton(x, 54, "Continue", b -> continueQuest(),
+                "Open the next available quest: the first of this chapter in lesson order, else of the other chapters");
+        x = topButton(x, 52, BookMemory.hud() ? "Pin: on" : "Pin: off", b ->
+        {
+            BookMemory.toggleHud();
+            rebuildWidgets();
+        }, "Show the next quest (where Continue goes) on the game screen. Key: " + objectiveKey());
+        x = topButton(x, 78, availableOnly ? "Available: on" : "Available: off", b ->
         {
             availableOnly = !availableOnly;
-            b.setMessage(toggleLabel());
-        }).bounds(154, 3, 96, 18).build());
-        back = addRenderableWidget(Button.builder(Component.literal("< Pack map"), b -> openMap())
-                .bounds(256, 3, 76, 18).build());
-        back.visible = chapterId != null;
-        rebuildDetailButtons();
-    }
-
-    private Component toggleLabel()
-    {
-        return Component.literal(availableOnly ? "Available now: on" : "Available now: off");
-    }
-
-    private void openMap()
-    {
-        chapterId = null;
-        selectedQuest = null;
-        resetView();
-        back.visible = false;
-        rebuildDetailButtons();
-    }
-
-    private void openChapter(String modId)
-    {
-        chapterId = modId;
-        sectionIndex = 0;
-        selectedQuest = null;
-        resetView();
-        back.visible = true;
-        rebuildDetailButtons();
-    }
-
-    /** Opens the chapter and section holding {@code questId} and selects it (from a link node). */
-    private void openQuest(String questId)
-    {
-        Optional<Chapter> chapter = QuestClient.graph().flatMap(g -> g.chapterOf(questId));
-        if (chapter.isEmpty())
+            rebuildWidgets();
+        }, "Fade every quest that is not available now");
+        topButtonsX = x;
+        addRenderableWidget(Button.builder(Component.literal("Pack map"), b -> openMap()).bounds(sx0, bottom - 16, sx1 - sx0, 16)
+                .tooltip(Tooltip.create(Component.literal("Every mod of the pack and the links between them"))).build());
+        if (page == BookState.Page.LESSON)
         {
-            return;
-        }
-        chapterId = chapter.get().modId();
-        List<Chapter.Section> views = chapter.get().views();
-        sectionIndex = 0;
-        for (int i = 0; i < views.size(); i++)
-        {
-            if (views.get(i).quests().contains(questId))
+            addRenderableWidget(Button.builder(Component.literal("< Lessons"), b -> back()).bounds(cx0, bodyTop, 58, 16).build());
+            int count = chapter().map(c -> BookIndex.lessons(c).size()).orElse(0);
+            if (count > 1)
             {
-                sectionIndex = i;
+                addRenderableWidget(Button.builder(Component.literal("<"), b -> openLesson((lessonIndex + count - 1) % count))
+                        .bounds(cx1 - 34, bodyTop, 16, 16).tooltip(Tooltip.create(Component.literal("Previous lesson"))).build());
+                addRenderableWidget(Button.builder(Component.literal(">"), b -> openLesson((lessonIndex + 1) % count))
+                        .bounds(cx1 - 16, bodyTop, 16, 16).tooltip(Tooltip.create(Component.literal("Next lesson"))).build());
             }
         }
-        selectedQuest = questId;
-        resetView();
-        back.visible = true;
-        rebuildDetailButtons();
+        else if (page == BookState.Page.MAP && chapterId != null)
+        {
+            addRenderableWidget(Button.builder(Component.literal("< Back"), b -> back()).bounds(cx0, bodyTop, 50, 16).build());
+        }
+        refreshCardButtons();
     }
 
-    private Optional<Chapter.Section> section(Chapter chapter)
+    /** Adds a top-bar button ending at {@code right}; returns where the next one ends. */
+    private int topButton(int right, int w, String label, Button.OnPress press, String tooltip)
     {
-        List<Chapter.Section> views = chapter.views();
-        return views.isEmpty() ? Optional.empty() : Optional.of(views.get(Mth.clamp(sectionIndex, 0, views.size() - 1)));
+        addRenderableWidget(Button.builder(Component.literal(label), press).bounds(right - w, topY + 1, w, 16)
+                .tooltip(Tooltip.create(Component.literal(tooltip))).build());
+        return right - w - 3;
     }
 
-    /** The quests of the open section, in chapter order. */
-    private static List<Quest> sectionQuests(Chapter chapter, Chapter.Section section)
+    private static String objectiveKey()
     {
-        return chapter.quests().stream().filter(q -> section.quests().contains(q.id())).toList();
+        return ClientKeys.TOGGLE_OBJECTIVE.isUnbound() ? "not bound (set it in Controls)"
+                : ClientKeys.TOGGLE_OBJECTIVE.getTranslatedKeyMessage().getString();
     }
 
-    /** A faded node for a quest outside the open section that one of its quests needs. */
-    private record External(String questId, String icon, int x, int y, boolean otherMod, String label)
+    /** The selected quest's buttons, pinned to the bottom of its card. */
+    private void refreshCardButtons()
     {
-    }
-
-    private void rebuildSectionButtons()
-    {
-        sectionButtons.forEach(this::removeWidget);
-        sectionButtons.clear();
-        Optional<Chapter> chapter = chapterId == null ? Optional.empty() : QuestClient.graph().flatMap(g -> g.chapter(chapterId));
-        if (chapter.isEmpty() || chapter.get().views().size() < 2)
-        {
-            return;
-        }
-        int count = chapter.get().views().size();
-        sectionButtons.add(addRenderableWidget(Button.builder(Component.literal("<"), b ->
-        {
-            sectionIndex = (sectionIndex + count - 1) % count;
-            selectedQuest = null;
-            resetView();
-            rebuildDetailButtons();
-        }).bounds(8, TOP + 2, 16, 16).build()));
-        sectionButtons.add(addRenderableWidget(Button.builder(Component.literal(">"), b ->
-        {
-            sectionIndex = (sectionIndex + 1) % count;
-            selectedQuest = null;
-            resetView();
-            rebuildDetailButtons();
-        }).bounds(28, TOP + 2, 16, 16).build()));
-    }
-
-    private void resetView()
-    {
-        panX = 0;
-        panY = 0;
-        zoom = 1.0;
-    }
-
-    private int canvasRight()
-    {
-        return selectedQuest != null || chapterId != null ? width - PANEL_WIDTH : width;
-    }
-
-    // ------------------------------------------------------------------ rendering
-
-    @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick)
-    {
-        if (seenRevision != QuestClient.revision())
-        {
-            seenRevision = QuestClient.revision();
-            rebuildDetailButtons();
-        }
-        renderBackground(g);
-        Optional<QuestGraph> graph = QuestClient.graph();
-        if (graph.isEmpty())
-        {
-            g.drawCenteredString(font, QuestClient.building() ? "Building the tutorial for this modpack..."
-                    : "No tutorial yet. Join a world, or run /aitutor quests rebuild.", width / 2, height / 2, 0xFFFFFF);
-            super.render(g, mouseX, mouseY, partialTick);
-            return;
-        }
-        QuestProgress progress = QuestClient.progress();
-        g.enableScissor(0, TOP, canvasRight(), height);
-        g.pose().pushPose();
-        g.pose().translate(canvasRight() / 2.0 + panX, TOP + 30 + panY, 0);
-        g.pose().scale((float) zoom, (float) zoom, 1);
-        Object hovered;
-        double wx = (mouseX - canvasRight() / 2.0 - panX) / zoom;
-        double wy = (mouseY - TOP - 30 - panY) / zoom;
-        boolean inCanvas = mouseX < canvasRight() && mouseY > TOP;
-        if (chapterId == null)
-        {
-            hovered = renderMap(g, graph.get(), progress, inCanvas ? wx : Double.NaN, wy);
-        }
-        else
-        {
-            Optional<Chapter> chapter = graph.get().chapter(chapterId);
-            hovered = chapter.isPresent() ? renderChapter(g, graph.get(), chapter.get(), progress, inCanvas ? wx : Double.NaN, wy)
-                    : null;
-        }
-        g.pose().popPose();
-        g.disableScissor();
-
-        String header = chapterId == null ? graph.get().chapters().size() + " mods, " + progress.doneIn(graph.get()) + "/"
-                + graph.get().questCount() + " quests done"
-                : graph.get().chapter(chapterId).map(c -> c.title() + "  " + Math.round(100 * progress.fractionDone(c)) + "%").orElse("");
-        g.drawString(font, header, 340, 8, 0xFFFFFF);
-        graph.get().chapter(chapterId == null ? "" : chapterId).filter(c -> c.views().size() > 1).ifPresent(c ->
-        {
-            Chapter.Section s = section(c).orElseThrow();
-            g.drawString(font, s.name() + " (" + (Mth.clamp(sectionIndex, 0, c.views().size() - 1) + 1) + "/"
-                    + c.views().size() + ")", 50, TOP + 6, 0xFFFFFF);
-        });
-        if (QuestClient.building())
-        {
-            g.drawString(font, "(updating...)", 340, 18, 0xA0A0A0);
-        }
-        renderPanel(g, graph.get(), progress);
-        super.render(g, mouseX, mouseY, partialTick);
-        if (hovered instanceof Chapter c)
-        {
-            List<Component> lines = new ArrayList<>();
-            lines.add(Component.literal(c.title()));
-            lines.add(Component.literal(Math.round(100 * progress.fractionDone(c)) + "% of " + c.quests().size() + " quests"));
-            for (ModEdge e : graph.get().modEdges())
-            {
-                if (e.touches(c.modId()))
-                {
-                    lines.add(Component.literal(e.reason()).withStyle(net.minecraft.ChatFormatting.GRAY));
-                }
-            }
-            g.renderComponentTooltip(font, lines, mouseX, mouseY);
-        }
-        else if (hovered instanceof External e)
-        {
-            g.renderComponentTooltip(font, List.of(Component.literal(e.label()),
-                    Component.literal(e.otherMod() ? "Recommended first, from another mod (click to open)"
-                            : "Needed first, in another section (click to open)").withStyle(net.minecraft.ChatFormatting.GRAY)),
-                    mouseX, mouseY);
-        }
-        else if (hovered instanceof Quest q)
-        {
-            g.renderComponentTooltip(font, List.of(Component.literal(q.title()),
-                    Component.literal(statusText(progress.status(q, graph.get()))).withStyle(net.minecraft.ChatFormatting.GRAY)), mouseX, mouseY);
-        }
-    }
-
-    private Object renderMap(GuiGraphics g, QuestGraph graph, QuestProgress progress, double wx, double wy)
-    {
-        Map<String, int[]> centers = new HashMap<>();
-        for (Chapter c : graph.chapters())
-        {
-            centers.put(c.modId(), new int[]{c.position().x() * MAP_DX, c.position().y() * MAP_DY});
-        }
-        for (ModEdge e : graph.modEdges())
-        {
-            int[] a = centers.get(e.from());
-            int[] b = centers.get(e.to());
-            if (a != null && b != null)
-            {
-                int color = switch (e.kind())
-                {
-                    case ADDON_OF -> 0xFFD8B040;
-                    case REQUIRES -> 0xFF6090E0;
-                    case SHARES_MATERIALS -> 0xFF808080;
-                };
-                line(g, a[0], a[1], b[0], b[1], 1 + (int) Math.round(e.weight() * 3), color);
-            }
-        }
-        Object hovered = null;
-        for (Chapter c : graph.chapters())
-        {
-            int[] p = centers.get(c.modId());
-            double fraction = progress.fractionDone(c);
-            boolean anyAvailable = c.quests().stream().anyMatch(q -> progress.status(q, graph) == QuestStatus.AVAILABLE);
-            int color = fraction >= 1 ? DONE : anyAvailable ? AVAILABLE : LOCKED;
-            boolean visible = matches(c) && (!availableOnly || anyAvailable);
-            node(g, p[0], p[1], color, c.icon(), visible);
-            ring(g, p[0], p[1], NODE / 2 + 4, fraction);
-            String title = font.plainSubstrByWidth(c.title(), MAP_DX - 6);
-            g.drawCenteredString(font, title, p[0], p[1] + NODE / 2 + 7, visible ? 0xFFFFFF : 0x707070);
-            if (Math.abs(wx - p[0]) <= NODE / 2.0 && Math.abs(wy - p[1]) <= NODE / 2.0)
-            {
-                hovered = c;
-            }
-        }
-        return hovered;
-    }
-
-    /** Layered layout of one section: columns by prerequisite depth within the section. */
-    private static Map<String, int[]> questPositions(List<Quest> quests)
-    {
-        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
-        Map<Integer, Integer> rows = new HashMap<>();
-        Map<String, int[]> out = new HashMap<>();
-        int maxDepth = depth.values().stream().max(Integer::compare).orElse(0);
-        for (Quest q : quests)
-        {
-            int d = Math.max(0, depth.getOrDefault(q.id(), 0));
-            int row = rows.merge(d, 1, Integer::sum) - 1;
-            out.put(q.id(), new int[]{(d - maxDepth / 2) * QUEST_DX, row * QUEST_DY});
-        }
-        return out;
-    }
-
-    /**
-     * Quests outside the section that its quests need: prerequisites in other sections of the
-     * chapter, and quests of other mods linked to them. Drawn faded in a column left of the
-     * section, one node per needed quest.
-     */
-    private static List<External> externals(QuestGraph graph, List<Quest> quests, Map<String, int[]> pos)
-    {
-        int minX = pos.values().stream().mapToInt(p -> p[0]).min().orElse(0);
-        Map<String, External> out = new java.util.LinkedHashMap<>();
-        for (Quest q : quests)
-        {
-            List<String> needs = new ArrayList<>();
-            q.prerequisites().stream().filter(p -> !pos.containsKey(p)).forEach(needs::add);
-            graph.linksInto(q.id()).forEach(l -> needs.add(l.needs()));
-            for (String id : needs)
-            {
-                if (out.containsKey(id))
-                {
-                    continue;
-                }
-                Optional<Quest> other = graph.quest(id);
-                Optional<Chapter> owner = graph.chapterOf(id);
-                if (other.isPresent() && owner.isPresent())
-                {
-                    boolean otherMod = !owner.get().modId().equals(com.mctutor.quest.QuestLink.modOf(q.id()));
-                    out.put(id, new External(id, other.get().icon(), minX - QUEST_DX, out.size() * QUEST_DY, otherMod,
-                            other.get().title() + (otherMod ? " (" + owner.get().title() + ")" : "")));
-                }
-            }
-        }
-        return new ArrayList<>(out.values());
-    }
-
-    private Object renderChapter(GuiGraphics g, QuestGraph graph, Chapter chapter, QuestProgress progress, double wx, double wy)
-    {
-        Optional<Chapter.Section> section = section(chapter);
-        List<Quest> quests = section.map(s -> sectionQuests(chapter, s)).orElse(chapter.quests());
-        Map<String, int[]> pos = questPositions(quests);
-        List<External> externals = externals(graph, quests, pos);
-        Map<String, External> externalById = new HashMap<>();
-        externals.forEach(e -> externalById.put(e.questId(), e));
-        for (Quest q : quests)
-        {
-            int[] b = pos.get(q.id());
-            for (String pre : q.prerequisites())
-            {
-                int[] a = pos.get(pre);
-                External e = externalById.get(pre);
-                if (a != null)
-                {
-                    line(g, a[0], a[1], b[0], b[1], 2, progress.isDone(pre) ? DONE : 0xFF606060);
-                }
-                else if (e != null)
-                {
-                    line(g, e.x(), e.y(), b[0], b[1], 1, 0xFF505050);
-                }
-            }
-            for (com.mctutor.quest.QuestLink link : graph.linksInto(q.id()))
-            {
-                External e = externalById.get(link.needs());
-                if (e != null)
-                {
-                    line(g, e.x(), e.y(), b[0], b[1], 1, progress.isDone(link.needs()) ? DONE : 0xFF6090E0);
-                }
-            }
-        }
-        Object hovered = null;
-        for (External e : externals)
-        {
-            node(g, e.x(), e.y(), e.otherMod() ? 0xFF6090E0 : 0xFF707070, e.icon(), false);
-            if (Math.abs(wx - e.x()) <= NODE / 2.0 && Math.abs(wy - e.y()) <= NODE / 2.0)
-            {
-                hovered = e;
-            }
-        }
-        for (Quest q : quests)
-        {
-            int[] p = pos.get(q.id());
-            QuestStatus status = progress.status(q, graph);
-            int color = switch (status)
-            {
-                case DONE -> DONE;
-                case AVAILABLE -> AVAILABLE;
-                case LOCKED -> LOCKED;
-            };
-            boolean visible = matches(q) && (!availableOnly || status == QuestStatus.AVAILABLE);
-            node(g, p[0], p[1], color, q.icon(), visible);
-            if (q.id().equals(selectedQuest))
-            {
-                g.renderOutline(p[0] - NODE / 2 - 2, p[1] - NODE / 2 - 2, NODE + 4, NODE + 4, 0xFFFFFFFF);
-            }
-            if (Math.abs(wx - p[0]) <= NODE / 2.0 && Math.abs(wy - p[1]) <= NODE / 2.0)
-            {
-                hovered = q;
-            }
-        }
-        return hovered;
-    }
-
-    private void node(GuiGraphics g, int cx, int cy, int color, String icon, boolean visible)
-    {
-        int h = NODE / 2;
-        g.fill(cx - h - 1, cy - h - 1, cx + h + 1, cy + h + 1, 0xFF000000);
-        g.fill(cx - h, cy - h, cx + h, cy + h, color);
-        g.fill(cx - h + 2, cy - h + 2, cx + h - 2, cy + h - 2, 0xFF1E1E1E);
-        g.renderItem(stack(icon), cx - 8, cy - 8);
-        if (!visible)
-        {
-            g.pose().pushPose();
-            g.pose().translate(0, 0, 200);
-            g.fill(cx - h - 1, cy - h - 1, cx + h + 1, cy + h + 1, DIMMED);
-            g.pose().popPose();
-        }
-    }
-
-    /** A progress ring: the done fraction in green, clockwise from the top. */
-    private static void ring(GuiGraphics g, int cx, int cy, int radius, double fraction)
-    {
-        int segments = 32;
-        for (int i = 0; i < segments; i++)
-        {
-            double angle = -Math.PI / 2 + 2 * Math.PI * i / segments;
-            int x = cx + (int) Math.round(radius * Math.cos(angle));
-            int y = cy + (int) Math.round(radius * Math.sin(angle));
-            g.fill(x - 1, y - 1, x + 1, y + 1, i < fraction * segments ? DONE : 0xFF303030);
-        }
-    }
-
-    private static void line(GuiGraphics g, int x1, int y1, int x2, int y2, int thickness, int color)
-    {
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        int length = (int) Math.round(Math.sqrt(dx * dx + dy * dy));
-        g.pose().pushPose();
-        g.pose().translate(x1, y1, 0);
-        g.pose().mulPose(Axis.ZP.rotation((float) Math.atan2(dy, dx)));
-        int half = Math.max(1, thickness / 2);
-        g.fill(0, -half, length, thickness - half, color);
-        g.pose().popPose();
-    }
-
-    // ------------------------------------------------------------------ detail panel
-
-    /** Top of the action buttons pinned to the bottom of the detail panel. */
-    private int buttonsTop()
-    {
-        return height - 4 - 22 * detailButtons.size();
-    }
-
-    private void renderPanel(GuiGraphics g, QuestGraph graph, QuestProgress progress)
-    {
-        if (chapterId == null)
-        {
-            return;
-        }
-        int x = width - PANEL_WIDTH;
-        g.fill(x, TOP, width, height, 0xE0101010);
-        g.vLine(x, TOP, height, 0xFF505050);
-        int bottom = detailButtons.isEmpty() ? height : buttonsTop() - 2;
-        g.enableScissor(x + 1, TOP, width, bottom);
-        int top = TOP + 6 - panelScroll;
-        int y = top;
-        int w = PANEL_WIDTH - 12;
-        Optional<Chapter> chapter = graph.chapter(chapterId);
-        Optional<Quest> quest = selectedQuest == null ? Optional.empty() : graph.quest(selectedQuest);
+        cardButtons.forEach(this::removeWidget);
+        cardButtons.clear();
+        cardButtonsTop = bottom;
+        Optional<Quest> quest = page == BookState.Page.LESSON ? selected() : Optional.empty();
         if (quest.isEmpty())
         {
-            if (chapter.isPresent())
-            {
-                y = text(g, Component.literal(chapter.get().title()).withStyle(net.minecraft.ChatFormatting.BOLD), x + 6, y, w, 0xFFFFFF);
-                Optional<Chapter.Section> view = section(chapter.get());
-                if (chapter.get().views().size() > 1 && view.isPresent())
-                {
-                    y = text(g, Component.literal(view.get().name()).withStyle(net.minecraft.ChatFormatting.UNDERLINE), x + 6, y + 4,
-                            w, 0xE0B030);
-                    if (!view.get().intro().isBlank())
-                    {
-                        y = text(g, Component.literal(view.get().intro()), x + 6, y + 2, w, 0xE0E0E0);
-                    }
-                }
-                y = text(g, Component.literal(chapter.get().summary()), x + 6, y + 4, w, 0xC0C0C0);
-                y = text(g, Component.literal("Click a quest for details."), x + 6, y + 6, w, 0x808080);
-            }
-            finishPanel(g, y, top, bottom);
             return;
         }
         Quest q = quest.get();
-        g.renderItem(stack(q.icon()), x + 6, y);
-        y = text(g, Component.literal(q.title()).withStyle(net.minecraft.ChatFormatting.BOLD), x + 26, y + 4, w - 20, 0xFFFFFF);
-        y = text(g, Component.literal(statusText(progress.status(q, graph)) + " - " + goal(q)), x + 6, y + 4, w, 0xA0A0A0);
-        y += 2;
-        for (String line : q.description().split("\n"))
-        {
-            if (line.isBlank())
-            {
-                continue;
-            }
-            int color = line.startsWith("How:") ? 0xC8E0FF : line.startsWith("Guide:") ? 0xD8D0B0
-                    : line.startsWith("Next:") ? 0xE0B030 : 0xE0E0E0;
-            y = text(g, Component.literal(line), x + 6, y + 2, w, color);
-        }
-        if (q.kind().targetsItem())
-        {
-            y = recipe(g, q.target().id(), x + 6, y + 6);
-        }
-        if (!q.prerequisites().isEmpty())
-        {
-            y = text(g, Component.literal("Needs:"), x + 6, y + 4, w, 0xFFFFFF);
-            for (String pre : q.prerequisites())
-            {
-                String title = graph.quest(pre).map(Quest::title).orElse(pre);
-                y = text(g, Component.literal((progress.isDone(pre) ? "[x] " : "[ ] ") + title), x + 10, y, w - 4,
-                        progress.isDone(pre) ? 0x7FD08A : 0xC0C0C0);
-            }
-        }
-        List<Quest> unlocks = chapter.map(c -> c.quests().stream().filter(o -> o.prerequisites().contains(q.id())).toList())
-                .orElse(List.of());
-        if (!unlocks.isEmpty())
-        {
-            y = text(g, Component.literal("Unlocks:"), x + 6, y + 4, w, 0xFFFFFF);
-            for (Quest next : unlocks)
-            {
-                y = text(g, Component.literal((progress.isDone(next.id()) ? "[x] " : "> ") + next.title()), x + 10, y, w - 4,
-                        progress.isDone(next.id()) ? 0x7FD08A : 0xE0B030);
-            }
-        }
-        List<com.mctutor.quest.QuestLink> into = graph.linksInto(q.id());
-        if (!into.isEmpty())
-        {
-            y = text(g, Component.literal("Recommended first:"), x + 6, y + 4, w, 0xFFFFFF);
-            for (com.mctutor.quest.QuestLink link : into)
-            {
-                y = text(g, Component.literal((progress.isDone(link.needs()) ? "[x] " : "[ ] ") + link.reason()), x + 10, y,
-                        w - 4, progress.isDone(link.needs()) ? 0x7FD08A : 0x9DB8F0);
-            }
-        }
-        List<com.mctutor.quest.QuestLink> out = graph.linksOutOf(q.id());
-        if (!out.isEmpty())
-        {
-            String users = String.join(", ", out.stream().map(l -> graph.quest(l.quest()).map(Quest::title).orElse(l.quest())
-                    + " (" + graph.chapterOf(l.quest()).map(Chapter::title).orElse("") + ")").toList());
-            y = text(g, Component.literal("Used by: " + users), x + 6, y + 4, w, 0x9DB8F0);
-        }
-        if (!q.sources().isEmpty())
-        {
-            y = text(g, Component.literal("Sources: " + String.join(", ", q.sources())), x + 6, y + 4, w, 0x808080);
-        }
-        finishPanel(g, y, top, bottom);
-    }
-
-    /** Ends the panel's scissor, keeps the scroll in range and draws a scroll bar when the text is taller than the panel. */
-    private void finishPanel(GuiGraphics g, int y, int top, int bottom)
-    {
-        g.disableScissor();
-        panelContent = y - top + 6;
-        int visible = bottom - TOP;
-        panelScroll = Mth.clamp(panelScroll, 0, Math.max(0, panelContent - visible));
-        if (panelContent > visible)
-        {
-            int barHeight = Math.max(12, visible * visible / panelContent);
-            int barY = TOP + (visible - barHeight) * panelScroll / Math.max(1, panelContent - visible);
-            g.fill(width - 3, barY, width - 1, barY + barHeight, 0xFF808080);
-        }
-        int buttonY = buttonsTop();
-        for (Button button : detailButtons)
-        {
-            button.setY(buttonY);
-            buttonY += 22;
-        }
-    }
-
-    private int text(GuiGraphics g, Component text, int x, int y, int width, int color)
-    {
-        for (FormattedCharSequence line : font.split(text, width))
-        {
-            g.drawString(font, line, x, y, color, false);
-            y += 10;
-        }
-        return y;
-    }
-
-    /** The first recipe that makes the item, as an ingredient grid and its output; returns the next free y. */
-    private int recipe(GuiGraphics g, String itemId, int x, int y)
-    {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null)
-        {
-            return y;
-        }
-        ItemStack result = stack(itemId);
-        Recipe<?> found = null;
-        for (Recipe<?> recipe : mc.level.getRecipeManager().getRecipes())
-        {
-            ItemStack out = recipe.getResultItem(mc.level.registryAccess());
-            if (!out.isEmpty() && out.getItem() == result.getItem())
-            {
-                found = recipe;
-                break;
-            }
-        }
-        if (found == null)
-        {
-            return text(g, Component.literal("No recipe: find, mine, loot or trade for it."), x, y, PANEL_WIDTH - 12, 0x909090);
-        }
-        ResourceLocation type = ForgeRegistries.RECIPE_TYPES.getKey(found.getType());
-        g.drawString(font, type == null ? "recipe" : type.toString(), x, y, 0x909090, false);
-        y += 11;
-        List<Ingredient> ingredients = found.getIngredients();
-        int columns = ingredients.size() <= 4 ? 2 : 3;
-        long tick = (mc.level.getGameTime() / 20);
-        for (int i = 0; i < ingredients.size() && i < 9; i++)
-        {
-            int cx = x + (i % columns) * 18;
-            int cy = y + (i / columns) * 18;
-            g.fill(cx, cy, cx + 17, cy + 17, 0xFF2A2A2A);
-            ItemStack[] options = ingredients.get(i).getItems();
-            if (options.length > 0)
-            {
-                g.renderItem(options[(int) (tick % options.length)], cx, cy);
-            }
-        }
-        int rows = (Math.min(9, ingredients.size()) + columns - 1) / columns;
-        int arrowX = x + columns * 18 + 6;
-        int midY = y + Math.max(0, rows * 18 / 2 - 8);
-        g.drawString(font, "->", arrowX, midY + 4, 0xFFFFFF, false);
-        g.fill(arrowX + 16, midY, arrowX + 33, midY + 17, 0xFF2A2A2A);
-        g.renderItem(found.getResultItem(mc.level.registryAccess()), arrowX + 16, midY);
-        g.renderItemDecorations(font, found.getResultItem(mc.level.registryAccess()), arrowX + 16, midY);
-        return y + Math.max(rows, 1) * 18 + 2;
-    }
-
-    private void rebuildDetailButtons()
-    {
-        rebuildSectionButtons();
-        detailButtons.forEach(this::removeWidget);
-        detailButtons.clear();
-        panelScroll = 0;
-        Optional<Quest> quest = selectedQuest == null ? Optional.empty()
-                : QuestClient.graph().flatMap(g -> g.quest(selectedQuest));
-        if (quest.isEmpty() || chapterId == null)
-        {
-            return;
-        }
-        Quest q = quest.get();
-        int x = width - PANEL_WIDTH + 6;
-        int w = PANEL_WIDTH - 12;
-        detailButtons.add(addRenderableWidget(Button.builder(Component.literal("Ask tutor"), b -> askTutor(q))
-                .bounds(x, 0, w, 20).build()));
-        if (q.kind().targetsItem() && JeiBridge.available())
-        {
-            detailButtons.add(addRenderableWidget(Button.builder(Component.literal("Show in JEI"),
-                    b -> JeiBridge.showRecipes(stack(q.target().id()))).bounds(x, 0, w, 20).build()));
-        }
+        int x = cardX0 + 4;
+        int w = cx1 - cardX0 - 8;
+        int y = bottom - 16;
         if (q.kind() == QuestKind.READ)
         {
             boolean done = QuestClient.progress().isDone(q.id());
-            detailButtons.add(addRenderableWidget(Button.builder(Component.literal(done ? "Mark not done" : "Mark done"), b ->
+            cardButtons.add(addRenderableWidget(Button.builder(Component.literal(done ? "Mark not done" : "Mark done"), b ->
             {
                 if (QuestClient.progress().isDone(q.id()))
                 {
@@ -711,91 +244,749 @@ public class QuestScreen extends Screen
                 {
                     QuestClient.complete(q);
                 }
-            }).bounds(x, 0, w, 20).build()));
+            }).bounds(x, y, w, 16).build()));
+            y -= 18;
         }
+        Optional<ItemStack> jeiItem = JeiBridge.available() && (q.kind().targetsItem() || q.kind().targetsBlock())
+                ? BookDraw.item(q.target().id()) : Optional.empty();
+        if (jeiItem.isPresent())
+        {
+            int half = (w - 2) / 2;
+            cardButtons.add(addRenderableWidget(Button.builder(Component.literal("Ask tutor"), b -> askTutor(q))
+                    .bounds(x, y, half, 16).build()));
+            cardButtons.add(addRenderableWidget(Button.builder(Component.literal("Show in JEI"), b -> JeiBridge.showRecipes(jeiItem.get()))
+                    .bounds(x + half + 2, y, w - half - 2, 16).build()));
+        }
+        else
+        {
+            cardButtons.add(addRenderableWidget(Button.builder(Component.literal("Ask tutor"), b -> askTutor(q))
+                    .bounds(x, y, w, 16).build()));
+        }
+        cardButtonsTop = y - 3;
+    }
+
+    // ------------------------------------------------------------------ navigation
+
+    /** Opens the book where it was left in this world; else at the next available quest; else at the first chapter. */
+    private void restore()
+    {
+        Optional<QuestGraph> graph = QuestClient.graph();
+        if (graph.isEmpty())
+        {
+            return;
+        }
+        restored = true;
+        Optional<BookState.Resolved> saved = BookMemory.state().resolve(graph.get());
+        if (saved.isPresent())
+        {
+            BookState.Resolved r = saved.get();
+            page = r.page();
+            chapterId = r.chapter();
+            lessonIndex = r.lesson();
+            selectedQuest = r.quest();
+            beforeMap = page == BookState.Page.MAP && selectedQuest != null ? BookState.Page.LESSON : BookState.Page.CHAPTER;
+            pathScroll = 0;
+            if (page == BookState.Page.LESSON && selectedQuest != null)
+            {
+                scrollTo(selectedQuest);
+            }
+            return;
+        }
+        Optional<ContinueRule.Target> next = ContinueRule.next(graph.get(), QuestClient.progress(), null);
+        if (next.isPresent())
+        {
+            show(next.get().chapterId(), next.get().lesson(), next.get().questId());
+            return;
+        }
+        List<Chapter> chapters = BookIndex.chapters(graph.get());
+        page = chapters.isEmpty() ? BookState.Page.MAP : BookState.Page.CHAPTER;
+        chapterId = chapters.isEmpty() ? null : chapters.get(0).modId();
+        lessonIndex = 0;
+        selectedQuest = null;
+    }
+
+    /** Remembers the page in this world's book state (saved when the book closes). */
+    private void remember()
+    {
+        String lesson = chapter().map(c -> BookIndex.lesson(c, lessonIndex).name()).orElse("");
+        boolean keepQuest = page == BookState.Page.LESSON || (page == BookState.Page.MAP && beforeMap == BookState.Page.LESSON);
+        BookMemory.update(new BookState(page, chapterId, lesson, lessonIndex, keepQuest ? selectedQuest : "", BookMemory.hud()));
+    }
+
+    private void show(String chapter, int lesson, String quest)
+    {
+        page = BookState.Page.LESSON;
+        chapterId = chapter;
+        lessonIndex = lesson;
+        selectedQuest = quest;
+        cardScroll = 0;
+        pathScroll = 0;
+        if (quest != null)
+        {
+            scrollTo(quest);
+        }
+    }
+
+    /** Scrolls the path so the quest's node sits in the middle of the view. */
+    private void scrollTo(String questId)
+    {
+        chapter().ifPresent(c ->
+        {
+            LessonPath.Layout layout = LessonPath.of(BookIndex.quests(c, BookIndex.lesson(c, lessonIndex)));
+            layout.node(questId).ifPresent(n ->
+            {
+                int centre = 4 + 14 + STAR_R + 2 + n.row() * ROW_H;
+                pathScroll = Math.max(0, centre - (bottom - pageTop) / 2);
+            });
+        });
+    }
+
+    private void openChapter(String modId)
+    {
+        page = BookState.Page.CHAPTER;
+        chapterId = modId;
+        lessonIndex = 0;
+        selectedQuest = null;
+        pageScroll = 0;
+        remember();
+        rebuildWidgets();
+    }
+
+    private void openLesson(int index)
+    {
+        page = BookState.Page.LESSON;
+        lessonIndex = index;
+        selectedQuest = null;
+        pathScroll = 0;
+        cardScroll = 0;
+        remember();
+        rebuildWidgets();
+    }
+
+    private void openMap()
+    {
+        if (page != BookState.Page.MAP)
+        {
+            beforeMap = page;
+        }
+        page = BookState.Page.MAP;
+        map.reset();
+        remember();
+        rebuildWidgets();
+    }
+
+    /** One page up: a lesson goes back to its chapter, the map to the page it was opened from. */
+    private void back()
+    {
+        if (page == BookState.Page.LESSON)
+        {
+            page = BookState.Page.CHAPTER;
+            selectedQuest = null;
+        }
+        else if (page == BookState.Page.MAP && chapterId != null)
+        {
+            page = beforeMap == BookState.Page.LESSON ? BookState.Page.LESSON : BookState.Page.CHAPTER;
+        }
+        else
+        {
+            return;
+        }
+        remember();
+        rebuildWidgets();
+    }
+
+    private void select(String questId)
+    {
+        selectedQuest = questId;
+        cardScroll = 0;
+        remember();
+        refreshCardButtons();
+    }
+
+    /** Opens the chapter and lesson holding {@code questId} and selects it. */
+    @Override
+    public void open(String questId)
+    {
+        QuestClient.graph().flatMap(g -> BookIndex.locate(g, questId)).ifPresent(where ->
+        {
+            show(where.chapterId(), where.lesson(), questId);
+            remember();
+            rebuildWidgets();
+        });
+    }
+
+    @Override
+    public void tick(Quest quest, SubTask task)
+    {
+        QuestClient.completeTask(quest.id(), task.id());
+    }
+
+    private void continueQuest()
+    {
+        Optional<QuestGraph> graph = QuestClient.graph();
+        Optional<ContinueRule.Target> next = graph.flatMap(g -> ContinueRule.next(g, QuestClient.progress(), chapterId));
+        if (next.isEmpty())
+        {
+            flash(graph.isEmpty() ? "No tutorial yet." : "Nothing to do now: every quest is done or locked.");
+            return;
+        }
+        show(next.get().chapterId(), next.get().lesson(), next.get().questId());
+        remember();
+        rebuildWidgets();
+    }
+
+    private void flash(String text)
+    {
+        flash = text;
+        flashUntil = System.currentTimeMillis() + 4000;
+    }
+
+    private Optional<Chapter> chapter()
+    {
+        return chapterId == null ? Optional.empty() : QuestClient.graph().flatMap(g -> g.chapter(chapterId));
+    }
+
+    private Optional<Quest> selected()
+    {
+        return selectedQuest == null ? Optional.empty() : QuestClient.graph().flatMap(g -> g.quest(selectedQuest));
+    }
+
+    private QuestStatus status(Quest q, QuestGraph graph)
+    {
+        return statuses.computeIfAbsent(q.id(), k -> QuestClient.progress().status(q, graph));
+    }
+
+    // ------------------------------------------------------------------ rendering
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick)
+    {
+        Optional<QuestGraph> graph = QuestClient.graph();
+        if (seenRevision != QuestClient.revision())
+        {
+            seenRevision = QuestClient.revision();
+            statuses.clear();
+            titles.clear();
+            matched.clear();
+            if (graph.isPresent() && page != BookState.Page.MAP && chapter().isEmpty())
+            {
+                restored = false;
+            }
+            if (selectedQuest != null && selected().isEmpty())
+            {
+                selectedQuest = null;
+            }
+            if (!restored && graph.isPresent())
+            {
+                restore();
+                rebuildWidgets();
+            }
+            else
+            {
+                refreshCardButtons();
+            }
+        }
+        hits.begin(mouseX, mouseY);
+        renderBackground(g);
+        drawFrame(g);
+        if (graph.isEmpty())
+        {
+            g.drawCenteredString(font, QuestClient.building() ? "Building the tutorial for this modpack..."
+                    : "No tutorial yet. Join a world, or run /aitutor quests rebuild.", (cx0 + cx1) / 2, (bodyTop + bottom) / 2, WHITE);
+            super.render(g, mouseX, mouseY, partialTick);
+            return;
+        }
+        QuestProgress progress = QuestClient.progress();
+        renderTopLine(g, graph.get(), progress);
+        renderSidebar(g, graph.get(), progress);
+        switch (page)
+        {
+            case CHAPTER -> renderChapterPage(g, graph.get(), progress);
+            case LESSON -> renderLessonPage(g, graph.get(), progress);
+            case MAP -> renderMapPage(g, graph.get(), progress);
+        }
+        super.render(g, mouseX, mouseY, partialTick);
+        Hits.Hit hit = hits.at(mouseX, mouseY);
+        if (hit != null && hit.tooltip() != null && !overWidget(mouseX, mouseY))
+        {
+            g.renderComponentTooltip(font, hit.tooltip().get(), mouseX, mouseY);
+        }
+    }
+
+    private boolean overWidget(double x, double y)
+    {
+        for (GuiEventListener child : children())
+        {
+            if (child instanceof AbstractWidget widget && widget.visible && widget.isMouseOver(x, y))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The book: a leather cover, the chapter list on the left page, the open page on the right. */
+    private void drawFrame(GuiGraphics g)
+    {
+        g.fill(fx0 - 1, fy0 - 1, fx1 + 1, fy1 + 1, COVER_EDGE);
+        g.fill(fx0, fy0, fx1, fy1, COVER);
+        g.renderOutline(fx0 + 2, fy0 + 2, fx1 - fx0 - 4, fy1 - fy0 - 4, COVER_LIGHT);
+        g.fill(sx0 - 2, topY - 2, sx1 + 2, bottom + 2, SIDE_PAGE);
+        g.fill(cx0 - 2, topY - 2, cx1 + 2, bottom + 2, PAGE);
+        g.fill(sx1 + 2, topY - 2, cx0 - 2, bottom + 2, COVER_EDGE);
+        g.hLine(sx0, sx1 - 1, bodyTop - 3, RULE);
+        g.hLine(cx0, cx1 - 1, bodyTop - 3, RULE);
+    }
+
+    /** Left of the top-bar buttons: a passing message, the update in progress, or the pack's progress. */
+    private void renderTopLine(GuiGraphics g, QuestGraph graph, QuestProgress progress)
+    {
+        String text;
+        int color;
+        if (System.currentTimeMillis() < flashUntil)
+        {
+            text = flash;
+            color = 0xE0B030;
+        }
+        else if (QuestClient.building())
+        {
+            text = "Updating the tutorial...";
+            color = MUTED;
+        }
+        else
+        {
+            text = progress.doneIn(graph) + "/" + graph.questCount() + " quests done";
+            color = MUTED;
+        }
+        g.drawString(font, TextWrap.ellipsize(text, topButtonsX - cx0 - 4, font::width), cx0 + 2, topY + 5, color, false);
+    }
+
+    private void renderSidebar(GuiGraphics g, QuestGraph graph, QuestProgress progress)
+    {
+        int top = bodyTop;
+        int listBottom = bottom - 19;
+        sideScroll = Mth.clamp(sideScroll, 0, Math.max(0, sideContent - (listBottom - top)));
+        g.enableScissor(sx0, top, sx1, listBottom);
+        hits.pushClip(sx0, top, sx1, listBottom);
+        int y = top + 1 - sideScroll;
+        int w = sx1 - sx0;
+        for (BookIndex.Group group : BookIndex.groups(graph))
+        {
+            g.drawString(font, group.name().toUpperCase(Locale.ROOT), sx0 + 3, y + 2, HEADING, false);
+            y += 13;
+            for (Chapter c : group.chapters())
+            {
+                int rowBottom = y + SIDE_ROW - 1;
+                if (c.modId().equals(chapterId) && page != BookState.Page.MAP)
+                {
+                    g.fill(sx0, y, sx1, rowBottom, 0x40E0C080);
+                }
+                else if (hits.hover(sx0, y, sx1, rowBottom))
+                {
+                    g.fill(sx0, y, sx1, rowBottom, 0x20FFFFFF);
+                }
+                g.renderItem(BookDraw.stack(c.icon()), sx0 + 2, y + 2);
+                g.drawString(font, TextWrap.ellipsize(c.title(), w - 25, font::width), sx0 + 21, y + 3, matches(c) ? WHITE : FAINT, false);
+                double fraction = progress.fractionDone(c);
+                BookDraw.bar(g, sx0 + 21, y + 14, w - 25, 3, fraction, fraction >= 1 ? BookDraw.DONE : 0xFFC09040);
+                String id = c.modId();
+                hits.add(sx0, y, sx1, rowBottom, () -> openChapter(id), () -> chapterTooltip(c, progress));
+                y += SIDE_ROW;
+            }
+            y += 4;
+        }
+        sideContent = y + sideScroll - top;
+        hits.popClip();
+        g.disableScissor();
+        BookDraw.scrollbar(g, sx1 - 2, top, listBottom, sideContent, sideScroll);
+    }
+
+    private List<Component> chapterTooltip(Chapter c, QuestProgress progress)
+    {
+        long done = c.quests().stream().filter(q -> progress.isDone(q.id())).count();
+        int lessons = BookIndex.lessons(c).size();
+        return List.of(Component.literal(c.title()),
+                Component.literal(done + " of " + c.quests().size() + " quests done, " + lessons + (lessons == 1 ? " lesson" : " lessons"))
+                        .withStyle(ChatFormatting.GRAY));
+    }
+
+    /** A chapter: its icon, title, progress and summary, then its lessons, each with a progress bar. */
+    private void renderChapterPage(GuiGraphics g, QuestGraph graph, QuestProgress progress)
+    {
+        Optional<Chapter> open = chapter();
+        if (open.isEmpty())
+        {
+            g.drawCenteredString(font, "Choose a chapter on the left.", (cx0 + cx1) / 2, (bodyTop + bottom) / 2, MUTED);
+            return;
+        }
+        Chapter chapter = open.get();
+        int top = bodyTop;
+        pageScroll = Mth.clamp(pageScroll, 0, Math.max(0, pageContent - (bottom - top)));
+        g.enableScissor(cx0, top, cx1, bottom);
+        hits.pushClip(cx0, top, cx1, bottom);
+        int x = cx0 + 4;
+        int w = cx1 - cx0 - 10;
+        int y0 = top + 2 - pageScroll;
+        BookDraw.item(g, BookDraw.stack(chapter.icon()), x, y0, 2f);
+        int ty = text(g, Component.literal(chapter.title()).withStyle(ChatFormatting.BOLD), x + 40, y0 + 2, w - 40, WHITE);
+        List<Chapter.Section> lessons = BookIndex.lessons(chapter);
+        long done = chapter.quests().stream().filter(q -> progress.isDone(q.id())).count();
+        String stats = done + "/" + chapter.quests().size() + " quests done · " + lessons.size()
+                + (lessons.size() == 1 ? " lesson" : " lessons");
+        g.drawString(font, TextWrap.ellipsize(stats, w - 40, font::width), x + 40, ty + 1, MUTED, false);
+        BookDraw.bar(g, x + 40, ty + 12, Math.min(160, w - 40), 4, progress.fractionDone(chapter), BookDraw.DONE);
+        int y = Math.max(y0 + 36, ty + 20);
+        if (!chapter.summary().isBlank())
+        {
+            y = text(g, Component.literal(chapter.summary()), x, y, w, 0xD8D0C0) + 4;
+        }
+        g.drawString(font, "LESSONS", x, y + 2, HEADING, false);
+        y += 14;
+        int barW = 44;
+        for (int i = 0; i < lessons.size(); i++)
+        {
+            Chapter.Section lesson = lessons.get(i);
+            List<Quest> quests = BookIndex.quests(chapter, lesson);
+            List<Quest> ordered = LessonPath.order(quests);
+            BookIndex.LessonProgress lp = BookIndex.progress(quests, progress, graph);
+            Optional<Quest> milestone = LessonPath.milestone(ordered).flatMap(chapter::quest);
+            String icon = milestone.map(Quest::icon).orElse(ordered.isEmpty() ? "" : ordered.get(0).icon());
+            NodeShape shape = milestone.map(m -> NodeShape.of(m, true)).orElse(NodeShape.CIRCLE);
+            boolean shown = quests.stream().anyMatch(this::matches)
+                    && (!availableOnly || quests.stream().anyMatch(q -> status(q, graph) == QuestStatus.AVAILABLE));
+            int rowBottom = y + LESSON_ROW - 3;
+            g.fill(x - 2, y, x + w + 2, rowBottom, hits.hover(x - 2, y, x + w + 2, rowBottom) ? 0x30FFFFFF : 0x14FFFFFF);
+            BookDraw.node(g, shape, x + 13, y + 14, shape == NodeShape.STAR ? 13 : 11, BookDraw.statusColor(lp.status()),
+                    BookDraw.stack(icon), !shown);
+            String count = lp.done() + "/" + lp.total();
+            int textW = w - 32 - barW - font.width(count) - 10;
+            String name = (i + 1) + ". " + lesson.name();
+            g.drawString(font, Component.literal(TextWrap.ellipsize(name, textW,
+                    s -> font.width(Component.literal(s).withStyle(ChatFormatting.BOLD)))).withStyle(ChatFormatting.BOLD),
+                    x + 32, y + 4, shown ? WHITE : FAINT, false);
+            String sub = !lesson.goal().isBlank() ? lesson.goal() : !lesson.intro().isBlank() ? lesson.intro()
+                    : quests.size() + (quests.size() == 1 ? " quest" : " quests");
+            g.drawString(font, TextWrap.ellipsize(sub, textW, font::width), x + 32, y + 16, shown ? MUTED : FAINT, false);
+            g.drawString(font, count, x + w - font.width(count), y + 10, MUTED, false);
+            BookDraw.bar(g, x + w - font.width(count) - 4 - barW, y + 12, barW, 4, lp.fraction(),
+                    lp.complete() ? BookDraw.DONE : BookDraw.AVAILABLE);
+            int index = i;
+            hits.add(x - 2, y, x + w + 2, rowBottom, () -> openLesson(index), () -> lessonTooltip(lesson, lp));
+            y += LESSON_ROW;
+        }
+        pageContent = y - y0 + 6;
+        hits.popClip();
+        g.disableScissor();
+        BookDraw.scrollbar(g, cx1 - 3, top, bottom, pageContent, pageScroll);
+    }
+
+    private List<Component> lessonTooltip(Chapter.Section lesson, BookIndex.LessonProgress lp)
+    {
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.literal(lesson.name()));
+        if (!lesson.goal().isBlank())
+        {
+            lines.add(Component.literal("Goal: " + lesson.goal()).withStyle(ChatFormatting.GOLD));
+        }
+        lines.add(Component.literal(lp.done() + " of " + lp.total() + " quests done").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.literal("Click to open the lesson").withStyle(ChatFormatting.DARK_GRAY));
+        return lines;
+    }
+
+    /** A lesson: its quests as a path on the left, the selected quest's card (or the lesson's overview) on the right. */
+    private void renderLessonPage(GuiGraphics g, QuestGraph graph, QuestProgress progress)
+    {
+        Optional<Chapter> open = chapter();
+        if (open.isEmpty())
+        {
+            return;
+        }
+        Chapter chapter = open.get();
+        List<Chapter.Section> lessons = BookIndex.lessons(chapter);
+        lessonIndex = Mth.clamp(lessonIndex, 0, lessons.size() - 1);
+        Chapter.Section lesson = lessons.get(lessonIndex);
+        List<Quest> quests = BookIndex.quests(chapter, lesson);
+        Set<String> ids = quests.stream().map(Quest::id).collect(Collectors.toSet());
+        Map<String, Quest> byId = new HashMap<>();
+        quests.forEach(q -> byId.put(q.id(), q));
+        LessonPath.Layout layout = LessonPath.of(quests);
+        BookIndex.LessonProgress lp = BookIndex.progress(quests, progress, graph);
+
+        int hx = cx0 + 62;
+        int hw = (lessons.size() > 1 ? cx1 - 38 : cx1) - hx;
+        String header = chapter.title() + " · " + (lessonIndex + 1) + "/" + lessons.size() + " " + lesson.name();
+        g.drawString(font, TextWrap.ellipsize(header, hw, font::width), hx, bodyTop + 4, WHITE, false);
+
+        int top = pageTop;
+        pathScroll = Mth.clamp(pathScroll, 0, Math.max(0, pathContent - (bottom - top)));
+        g.enableScissor(cx0, top, pathX1, bottom);
+        hits.pushClip(cx0, top, pathX1, bottom);
+        int y0 = top + 4 - pathScroll;
+        String done = lp.done() + "/" + lp.total() + " done";
+        g.drawString(font, done, cx0 + 4, y0, MUTED, false);
+        BookDraw.bar(g, cx0 + 8 + font.width(done), y0 + 3, Mth.clamp(pathX1 - cx0 - 16 - font.width(done), 10, 80), 3,
+                lp.fraction(), lp.complete() ? BookDraw.DONE : BookDraw.AVAILABLE);
+        int rowsTop = y0 + 14;
+        int step = pathX1 - cx0 >= 170 ? 8 : 4;
+        int baseX = cx0 + 6 + layout.lanes() * LANE_GAP + STAR_R + 2;
+        Map<String, int[]> at = new HashMap<>();
+        for (LessonPath.Node n : layout.nodes())
+        {
+            at.put(n.questId(), new int[]{baseX + n.step() * step, rowsTop + STAR_R + 2 + n.row() * ROW_H});
+        }
+        // Lines first, then nodes and titles, so no line is ever drawn over text.
+        for (LessonPath.Edge e : layout.edges())
+        {
+            int[] a = at.get(e.from());
+            int[] b = at.get(e.to());
+            NodeShape sa = shape(byId.get(e.from()), layout);
+            NodeShape sb = shape(byId.get(e.to()), layout);
+            int color = progress.isDone(e.from()) ? BookDraw.LINE_DONE : BookDraw.LINE;
+            if (e.direct())
+            {
+                BookDraw.line(g, a[0], a[1] + below(sa), b[0], b[1] - above(sb), 2, color);
+            }
+            else
+            {
+                int lx = baseX - STAR_R - 4 - e.lane() * LANE_GAP;
+                g.fill(lx, a[1], a[0] - side(sa), a[1] + 1, color);
+                g.fill(lx, a[1], lx + 1, b[1] + 1, color);
+                g.fill(lx, b[1], b[0] - side(sb), b[1] + 1, color);
+            }
+        }
+        for (LessonPath.Node n : layout.nodes())
+        {
+            Quest q = byId.get(n.questId());
+            int[] p = at.get(q.id());
+            QuestStatus st = status(q, graph);
+            boolean milestone = layout.milestone().map(q.id()::equals).orElse(false);
+            NodeShape shape = NodeShape.of(q, milestone);
+            int r = radius(shape);
+            boolean shown = matches(q) && (!availableOnly || st == QuestStatus.AVAILABLE);
+            if (q.id().equals(selectedQuest))
+            {
+                BookDraw.shape(g, shape, p[0], p[1], r + 3, 0xFFFFFFFF);
+            }
+            else if (hits.hover(p[0] - r, p[1] - r, p[0] + r, p[1] + r))
+            {
+                BookDraw.shape(g, shape, p[0], p[1], r + 2, 0x90FFFFFF);
+            }
+            BookDraw.node(g, shape, p[0], p[1], r, BookDraw.statusColor(st), BookDraw.stack(q.icon()), !shown);
+            Supplier<List<Component>> tip = () -> nodeTooltip(q, st, milestone);
+            hits.add(p[0] - r, p[1] - r, p[0] + r, p[1] + r, () -> select(q.id()), tip);
+
+            int lx = p[0] + r + 5;
+            List<String> lines = title(q, pathX1 - 4 - lx);
+            List<LessonPath.Badge> badges = LessonPath.badges(graph, ids, q);
+            int h = lines.size() * 9 + (badges.isEmpty() ? 0 : 11);
+            int ly = p[1] - h / 2;
+            int color = !shown ? FAINT : q.role() == QuestRole.CORE ? WHITE : 0xC8C0B0;
+            int widest = 0;
+            for (String line : lines)
+            {
+                MutableComponent c = Component.literal(line);
+                if (q.role() != QuestRole.CORE)
+                {
+                    c.withStyle(ChatFormatting.ITALIC);
+                }
+                g.drawString(font, c, lx, ly, color, false);
+                widest = Math.max(widest, font.width(c));
+                ly += 9;
+            }
+            hits.add(lx, p[1] - h / 2, lx + widest + 1, p[1] - h / 2 + lines.size() * 9, () -> select(q.id()), tip);
+            int bx = lx;
+            for (int i = 0; i < Math.min(MAX_BADGES, badges.size()); i++)
+            {
+                LessonPath.Badge badge = badges.get(i);
+                Optional<Quest> other = graph.quest(badge.questId());
+                if (other.isEmpty())
+                {
+                    continue;
+                }
+                int frame = progress.isDone(badge.questId()) ? BookDraw.DONE : badge.link() ? BookDraw.LINK : BookDraw.ELSEWHERE;
+                BookDraw.badge(g, bx, ly + 1, frame, BookDraw.stack(other.get().icon()));
+                hits.add(bx, ly + 1, bx + 10, ly + 11, () -> open(badge.questId()),
+                        () -> badgeTooltip(graph, chapter, q, badge, other.get()));
+                bx += 12;
+            }
+            if (badges.size() > MAX_BADGES)
+            {
+                g.drawString(font, "+" + (badges.size() - MAX_BADGES), bx + 1, ly + 2, MUTED, false);
+            }
+        }
+        pathContent = rowsTop + layout.nodes().size() * ROW_H + 8 - y0;
+        hits.popClip();
+        g.disableScissor();
+        BookDraw.scrollbar(g, pathX1 - 2, top, bottom, pathContent, pathScroll);
+
+        g.fill(cardX0, top, cx1, bottom, CARD);
+        g.fill(cardX0, top, cardX0 + 1, bottom, RULE);
+        cardScroll = Mth.clamp(cardScroll, 0, Math.max(0, cardContent - (cardButtonsTop - top)));
+        g.enableScissor(cardX0 + 1, top, cx1, cardButtonsTop);
+        hits.pushClip(cardX0 + 1, top, cx1, cardButtonsTop);
+        int cy0 = top + 5 - cardScroll;
+        int cw = cx1 - cardX0 - 13;
+        QuestCard card = new QuestCard(font, hits, graph, progress, q -> status(q, graph), this);
+        Quest chosen = selectedQuest == null ? null : byId.get(selectedQuest);
+        int end = chosen != null
+                ? card.quest(g, chapter, lesson, ids, chosen, layout.milestone().map(chosen.id()::equals).orElse(false), cardX0 + 6, cy0, cw)
+                : card.lesson(g, chapter, lesson, lessonIndex, lessons.size(), lp, layout.milestone().map(byId::get), cardX0 + 6, cy0, cw);
+        cardContent = end - cy0 + 8;
+        hits.popClip();
+        g.disableScissor();
+        BookDraw.scrollbar(g, cx1 - 3, top, cardButtonsTop, cardContent, cardScroll);
+    }
+
+    private static NodeShape shape(Quest q, LessonPath.Layout layout)
+    {
+        return NodeShape.of(q, layout.milestone().map(q.id()::equals).orElse(false));
+    }
+
+    private static int radius(NodeShape shape)
+    {
+        return shape == NodeShape.STAR ? STAR_R : NODE_R;
+    }
+
+    /** How far below the centre a line leaves a node (a star's lower edge is its notch between the points). */
+    private static int below(NodeShape shape)
+    {
+        int r = radius(shape);
+        return switch (shape)
+        {
+            case STAR -> r * 2 / 3;
+            case HEXAGON -> r * 7 / 8;
+            default -> r;
+        };
+    }
+
+    private static int above(NodeShape shape)
+    {
+        int r = radius(shape);
+        return switch (shape)
+        {
+            case STAR -> r * 9 / 10 - 1;
+            case HEXAGON -> r * 7 / 8;
+            default -> r;
+        };
+    }
+
+    private static int side(NodeShape shape)
+    {
+        int r = radius(shape);
+        return shape == NodeShape.STAR ? r * 3 / 4 : r;
+    }
+
+    /** The quest's title in at most two lines of {@code width}. */
+    private List<String> title(Quest q, int width)
+    {
+        return titles.computeIfAbsent(q.id() + "|" + width, k -> TextWrap.wrap(q.title(), Math.max(20, width), font::width, 2));
+    }
+
+    private List<Component> nodeTooltip(Quest q, QuestStatus st, boolean milestone)
+    {
+        return List.of(Component.literal(q.title()),
+                Component.literal(BookDraw.statusText(st) + " · " + BookDraw.roleText(q.role()) + (milestone ? ", milestone" : ""))
+                        .withStyle(ChatFormatting.GRAY),
+                Component.literal(BookDraw.goal(q)).withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    /** What a badge on {@code quest} points to: the other quest, where it is, why it is linked, and its status. */
+    private List<Component> badgeTooltip(QuestGraph graph, Chapter chapter, Quest quest, LessonPath.Badge badge, Quest other)
+    {
+        Optional<BookIndex.Location> where = BookIndex.locate(graph, other.id());
+        String place = where.map(w -> w.chapterId().equals(chapter.modId())
+                ? "lesson \"" + BookIndex.lesson(chapter, w.lesson()).name() + "\""
+                : graph.chapter(w.chapterId()).map(Chapter::title).orElse(w.chapterId())).orElse("");
+        String what = badge.link() ? "Recommended first, from " + place : "Needed first, in " + place;
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.literal(other.title()));
+        lines.add(Component.literal(what).withStyle(badge.link() ? ChatFormatting.BLUE : ChatFormatting.LIGHT_PURPLE));
+        if (badge.link())
+        {
+            graph.linksInto(quest.id()).stream().filter(l -> l.needs().equals(other.id()) && !l.reason().isBlank()).findFirst()
+                    .ifPresent(l -> lines.add(Component.literal(l.reason()).withStyle(ChatFormatting.GRAY)));
+        }
+        lines.add(Component.literal(BookDraw.statusText(status(other, graph)) + " · click to open").withStyle(ChatFormatting.DARK_GRAY));
+        return lines;
+    }
+
+    private void renderMapPage(GuiGraphics g, QuestGraph graph, QuestProgress progress)
+    {
+        String header = "Pack map · " + graph.chapters().size() + " mods · " + progress.doneIn(graph) + "/" + graph.questCount()
+                + " quests done";
+        int hx = chapterId != null ? cx0 + 54 : cx0 + 2;
+        g.drawString(font, TextWrap.ellipsize(header, cx1 - hx, font::width), hx, bodyTop + 4, WHITE, false);
+        map.render(g, font, graph, progress, q -> status(q, graph), c -> matches(c)
+                        && (!availableOnly || c.quests().stream().anyMatch(q -> status(q, graph) == QuestStatus.AVAILABLE)),
+                hits, this::openChapter, cx0, pageTop, cx1, bottom);
+    }
+
+    private int text(GuiGraphics g, Component text, int x, int y, int w, int color)
+    {
+        for (FormattedCharSequence line : font.split(text, Math.max(10, w)))
+        {
+            g.drawString(font, line, x, y, color, false);
+            y += 10;
+        }
+        return y;
     }
 
     private void askTutor(Quest q)
     {
         String mod = QuestClient.graph().flatMap(g -> g.chapterOf(q.id())).map(Chapter::title).orElse("");
-        String question = "/aitutor How do I do the quest \"" + q.title() + "\" (" + goal(q) + ") in " + mod + "? "
+        String question = "/aitutor How do I do the quest \"" + q.title() + "\" (" + BookDraw.goalIds(q) + ") in " + mod + "? "
                 + q.description().replace('\n', ' ');
         Minecraft.getInstance().setScreen(new ChatScreen(question.length() > 256 ? question.substring(0, 256) : question));
     }
 
     // ------------------------------------------------------------------ input
 
+    private static boolean inside(double x, double y, int x0, int y0, int x1, int y1)
+    {
+        return x >= x0 && x < x1 && y >= y0 && y < y1;
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button)
     {
+        if (search != null && getFocused() == search && !search.isMouseOver(mouseX, mouseY))
+        {
+            setFocused(null);
+        }
         if (super.mouseClicked(mouseX, mouseY, button))
         {
             return true;
         }
-        if (button != 0 || mouseX >= canvasRight() || mouseY <= TOP || QuestClient.graph().isEmpty())
+        if (button != 0)
         {
             return false;
         }
-        double wx = (mouseX - canvasRight() / 2.0 - panX) / zoom;
-        double wy = (mouseY - TOP - 30 - panY) / zoom;
-        QuestGraph graph = QuestClient.graph().get();
-        if (chapterId == null)
+        Hits.Hit hit = hits.at(mouseX, mouseY);
+        if (hit != null && hit.action() != null)
         {
-            for (Chapter c : graph.chapters())
-            {
-                if (Math.abs(wx - c.position().x() * MAP_DX) <= NODE / 2.0 && Math.abs(wy - c.position().y() * MAP_DY) <= NODE / 2.0)
-                {
-                    openChapter(c.modId());
-                    return true;
-                }
-            }
+            hit.action().run();
+            return true;
         }
-        else
+        if (page == BookState.Page.MAP && inside(mouseX, mouseY, cx0, pageTop, cx1, bottom))
         {
-            Optional<Chapter> chapter = graph.chapter(chapterId);
-            if (chapter.isPresent())
-            {
-                Optional<Chapter.Section> section = section(chapter.get());
-                List<Quest> quests = section.map(s -> sectionQuests(chapter.get(), s)).orElse(chapter.get().quests());
-                Map<String, int[]> pos = questPositions(quests);
-                for (External e : externals(graph, quests, pos))
-                {
-                    if (Math.abs(wx - e.x()) <= NODE / 2.0 && Math.abs(wy - e.y()) <= NODE / 2.0)
-                    {
-                        openQuest(e.questId());
-                        return true;
-                    }
-                }
-                for (Quest q : quests)
-                {
-                    int[] p = pos.get(q.id());
-                    if (Math.abs(wx - p[0]) <= NODE / 2.0 && Math.abs(wy - p[1]) <= NODE / 2.0)
-                    {
-                        selectedQuest = q.id();
-                        rebuildDetailButtons();
-                        return true;
-                    }
-                }
-            }
+            map.startDrag();
+            return true;
         }
-        dragging = true;
-        return true;
+        return false;
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button)
     {
-        dragging = false;
+        map.stopDrag();
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY)
     {
-        if (dragging && button == 0)
+        if (page == BookState.Page.MAP && button == 0 && map.drag(dragX, dragY))
         {
-            panX += dragX;
-            panY += dragY;
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
@@ -804,22 +995,43 @@ public class QuestScreen extends Screen
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta)
     {
-        if (chapterId != null && mouseX >= width - PANEL_WIDTH && mouseY > TOP)
+        int amount = (int) Math.round(-delta * 20);
+        if (inside(mouseX, mouseY, sx0, bodyTop, sx1, bottom - 19))
         {
-            // Scroll the detail panel's text, ten pixels a line.
-            panelScroll = Math.max(0, panelScroll - (int) Math.round(delta * 20));
+            sideScroll = Math.max(0, sideScroll + amount);
             return true;
         }
-        if (mouseX < canvasRight() && mouseY > TOP)
+        switch (page)
         {
-            double old = zoom;
-            zoom = Mth.clamp(zoom * (delta > 0 ? 1.15 : 1 / 1.15), 0.4, 2.5);
-            // Zoom around the cursor.
-            double cx = mouseX - canvasRight() / 2.0;
-            double cy = mouseY - TOP - 30;
-            panX = cx - (cx - panX) * zoom / old;
-            panY = cy - (cy - panY) * zoom / old;
-            return true;
+            case CHAPTER ->
+            {
+                if (inside(mouseX, mouseY, cx0, bodyTop, cx1, bottom))
+                {
+                    pageScroll = Math.max(0, pageScroll + amount);
+                    return true;
+                }
+            }
+            case LESSON ->
+            {
+                if (inside(mouseX, mouseY, cx0, pageTop, pathX1, bottom))
+                {
+                    pathScroll = Math.max(0, pathScroll + amount);
+                    return true;
+                }
+                if (inside(mouseX, mouseY, cardX0, pageTop, cx1, bottom))
+                {
+                    cardScroll = Math.max(0, cardScroll + amount);
+                    return true;
+                }
+            }
+            case MAP ->
+            {
+                if (inside(mouseX, mouseY, cx0, pageTop, cx1, bottom))
+                {
+                    map.zoom(cx0, pageTop, cx1, mouseX, mouseY, delta);
+                    return true;
+                }
+            }
         }
         return super.mouseScrolled(mouseX, mouseY, delta);
     }
@@ -827,17 +1039,34 @@ public class QuestScreen extends Screen
     @Override
     public boolean keyPressed(int key, int scanCode, int modifiers)
     {
-        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE && !search.isFocused() && chapterId != null)
+        boolean typing = search != null && search.isFocused();
+        if (!typing)
         {
-            openMap();
-            return true;
-        }
-        if (!search.isFocused() && com.mctutor.client.ClientKeys.OPEN_QUESTS.matches(key, scanCode))
-        {
-            onClose();
-            return true;
+            if (key == GLFW.GLFW_KEY_BACKSPACE)
+            {
+                back();
+                return true;
+            }
+            if (ClientKeys.OPEN_QUESTS.matches(key, scanCode))
+            {
+                onClose();
+                return true;
+            }
+            if (ClientKeys.TOGGLE_OBJECTIVE.matches(key, scanCode))
+            {
+                BookMemory.toggleHud();
+                rebuildWidgets();
+                return true;
+            }
         }
         return super.keyPressed(key, scanCode, modifiers);
+    }
+
+    @Override
+    public void removed()
+    {
+        BookMemory.save();
+        super.removed();
     }
 
     @Override
@@ -852,60 +1081,33 @@ public class QuestScreen extends Screen
         return false;
     }
 
-    // ------------------------------------------------------------------ helpers
+    // ------------------------------------------------------------------ search
 
     private boolean matches(Chapter c)
     {
         String query = query();
-        return query.isEmpty() || c.title().toLowerCase(Locale.ROOT).contains(query) || c.modId().contains(query)
+        return query.isEmpty() || BookDraw.lower(c.title()).contains(query) || c.modId().contains(query)
                 || c.quests().stream().anyMatch(this::matches);
     }
 
     private boolean matches(Quest q)
     {
         String query = query();
-        return query.isEmpty() || q.title().toLowerCase(Locale.ROOT).contains(query)
-                || q.target().id().contains(query) || q.description().toLowerCase(Locale.ROOT).contains(query);
+        if (query.isEmpty())
+        {
+            return true;
+        }
+        if (!query.equals(matchedQuery))
+        {
+            matched.clear();
+            matchedQuery = query;
+        }
+        return matched.computeIfAbsent(q.id(), k -> BookDraw.lower(q.title()).contains(query) || q.target().id().contains(query)
+                || BookDraw.lower(q.description()).contains(query));
     }
 
     private String query()
     {
-        return search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static String statusText(QuestStatus status)
-    {
-        return switch (status)
-        {
-            case DONE -> "Done";
-            case AVAILABLE -> "Available";
-            case LOCKED -> "Locked";
-        };
-    }
-
-    static String goal(Quest q)
-    {
-        String target = q.target().id();
-        return switch (q.kind())
-        {
-            case OBTAIN_ITEM -> "have " + q.target().count() + "x " + target;
-            case CRAFT_ITEM -> "craft " + target;
-            case VISIT_DIMENSION -> "enter " + target;
-            case ADVANCEMENT -> "advancement " + target;
-            case USE_BLOCK -> "use " + target;
-            case KILL_ENTITY -> "defeat " + target;
-            case READ -> "read";
-            case PLACE_BLOCK -> "place " + target;
-            case BUILD -> "build around " + target;
-            case INTERACT -> q.target().with().isEmpty() ? "open " + target : "use " + q.target().with() + " on " + target;
-            case CHECKLIST -> q.tasks().size() + " tasks";
-        };
-    }
-
-    static ItemStack stack(String itemId)
-    {
-        ResourceLocation id = ResourceLocation.tryParse(itemId == null ? "" : itemId);
-        var item = id == null ? null : ForgeRegistries.ITEMS.getValue(id);
-        return item == null || item == Items.AIR ? new ItemStack(Items.BOOK) : new ItemStack(item);
+        return BookDraw.lower(searchText.trim());
     }
 }

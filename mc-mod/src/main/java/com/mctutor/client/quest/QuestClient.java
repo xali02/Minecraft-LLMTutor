@@ -103,6 +103,12 @@ public final class QuestClient
         return revision;
     }
 
+    /** The world the player joined last (its save folder or server address), {@code null} before any. */
+    public static String worldKey()
+    {
+        return worldKey;
+    }
+
     static void changed()
     {
         revision++;

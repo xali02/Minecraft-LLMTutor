@@ -6,7 +6,6 @@ mods and shows it in a quest book:
 
 - **Pack map**: one node per content mod, with links between mods (one mod's
   recipes use another's items, a declared dependency, or shared material tags).
-<<<<<<< HEAD
 - **Mod chapter**: the mod's tutorial, in lessons (sections) that each end
   with a goal. The offline chapter takes the mod's milestones (key machines,
   core items, dimensions, bosses, advancements) in the order each needs the

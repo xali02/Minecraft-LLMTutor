@@ -16,7 +16,7 @@ import java.util.function.Supplier;
 final class Hits
 {
     /** A region with what a click does and what its tooltip says; either may be {@code null}. */
-    record Hit(int x0, int y0, int x1, int y1, Runnable action, Supplier<List<Component>> tooltip)
+    record Hit(String key, int x0, int y0, int x1, int y1, Runnable action, Supplier<List<Component>> tooltip)
     {
         boolean contains(double x, double y)
         {
@@ -52,6 +52,12 @@ final class Hits
 
     void add(int x0, int y0, int x1, int y1, Runnable action, Supplier<List<Component>> tooltip)
     {
+        add(null, x0, y0, x1, y1, action, tooltip);
+    }
+
+    /** A region with a {@code key} naming what it shows (a node), for the hover sound and the hover glow. */
+    void add(String key, int x0, int y0, int x1, int y1, Runnable action, Supplier<List<Component>> tooltip)
+    {
         int[] clip = clips.peekLast();
         if (clip != null)
         {
@@ -62,7 +68,7 @@ final class Hits
         }
         if (x1 > x0 && y1 > y0)
         {
-            hits.add(new Hit(x0, y0, x1, y1, action, tooltip));
+            hits.add(new Hit(key, x0, y0, x1, y1, action, tooltip));
         }
     }
 
@@ -87,5 +93,12 @@ final class Hits
             }
         }
         return null;
+    }
+
+    /** The key of the region under {@code x, y}, {@code null} for none or one without a key. */
+    String keyAt(double x, double y)
+    {
+        Hit hit = at(x, y);
+        return hit == null ? null : hit.key();
     }
 }

@@ -1,15 +1,28 @@
 package com.mctutor.client.screen;
 
 import com.mctutor.client.ClientKeys;
+import com.mctutor.client.ClientSettings;
+import com.mctutor.client.book.Anim;
 import com.mctutor.client.book.BookIndex;
 import com.mctutor.client.book.BookState;
+import com.mctutor.client.book.Clicks;
 import com.mctutor.client.book.ContinueRule;
+import com.mctutor.client.book.Glow;
+import com.mctutor.client.book.HoverSound;
+import com.mctutor.client.book.KeyNav;
+import com.mctutor.client.book.LessonDone;
 import com.mctutor.client.book.LessonPath;
+import com.mctutor.client.book.Motion;
 import com.mctutor.client.book.NodeShape;
+import com.mctutor.client.book.Scroll;
 import com.mctutor.client.book.TextWrap;
+import com.mctutor.client.book.Unlocks;
 import com.mctutor.client.quest.JeiBridge;
 import com.mctutor.client.quest.QuestClient;
+import com.mctutor.client.quest.QuestFeedback;
+import com.mctutor.client.quest.QuestSounds;
 import com.mctutor.quest.Chapter;
+import com.mctutor.quest.ProgressEvaluator;
 import com.mctutor.quest.Quest;
 import com.mctutor.quest.QuestGraph;
 import com.mctutor.quest.QuestKind;
@@ -18,6 +31,7 @@ import com.mctutor.quest.QuestRole;
 import com.mctutor.quest.QuestStatus;
 import com.mctutor.quest.SubTask;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -36,9 +50,11 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -50,6 +66,9 @@ import java.util.stream.Collectors;
  * lessons with their progress, a lesson's quests as a path beside the selected quest's card, or
  * the pack map. "Continue" opens the next available quest; the book reopens where it was left in
  * this world ({@link BookMemory}), and can pin the next quest to the HUD ({@link QuestHud}).
+ * Pages turn with a sound, nodes grow under the mouse, the selected quest pulses, the card slides
+ * in, quests unlocked since the last opening flash once, and a finished lesson shows a summary
+ * panel. Panels scroll with inertia; arrow keys, Tab, Enter and Backspace work the book.
  */
 public class QuestScreen extends Screen implements QuestCard.Nav
 {
@@ -60,6 +79,15 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     private static final int LESSON_ROW = 32;
     private static final int SIDE_ROW = 22;
     private static final int MAX_BADGES = 3;
+    /** One wheel notch scrolls this far once the coast is over. */
+    private static final int WHEEL_STEP = 28;
+    private static final long CARD_SLIDE_MILLIS = 220;
+    private static final int CARD_SLIDE_PX = 28;
+    private static final long PULSE_MILLIS = 1400;
+    private static final long FLASH_MILLIS = 1400;
+    private static final long PANEL_MILLIS = 300;
+    /** Sidebar buttons under the chapter list: Sounds and Pack map. */
+    private static final int SIDE_BUTTONS = 37;
 
     private static final int COVER = 0xFF5C3A1E;
     private static final int COVER_EDGE = 0xFF2A1A0C;
@@ -92,10 +120,31 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     private String selectedQuest;
     private boolean availableOnly;
     private String searchText = "";
-    private int sideScroll;
-    private int pageScroll;
-    private int pathScroll;
-    private int cardScroll;
+    private final Scroll sideScroll = new Scroll();
+    private final Scroll pageScroll = new Scroll();
+    private final Scroll pathScroll = new Scroll();
+    private final Scroll cardScroll = new Scroll();
+    /** The time of this frame and the milliseconds since the last one. */
+    private long now;
+    private double frameDt;
+    private long lastFrame = -1;
+    private boolean opened;
+    private final HoverSound hoverSound = new HoverSound();
+    /** Hover growth of nodes ({@link Glow#toward}) and the one-time flash of new quests ({@link Glow#once}). */
+    private final Glow glow = new Glow(40, FLASH_MILLIS);
+    private final Clicks clicks = new Clicks();
+    /** Quests unlocked since the book was last open ({@code null} until the graph is there), and those flashed so far. */
+    private Set<String> fresh;
+    private final Set<String> flashed = new HashSet<>();
+    /** The quest the card shows and when it slid in. */
+    private String cardFor;
+    private Anim cardAnim = Anim.DONE;
+    /** The lesson summary panel on top of the book, and when it opened. */
+    private Summary summary;
+    private Anim summaryAnim = Anim.DONE;
+    /** The lesson row the arrow keys point at on a chapter page, -1 for none; row tops in the page's content. */
+    private int lessonFocus = -1;
+    private final List<Integer> lessonRowTops = new ArrayList<>();
     /** Heights of the scrolled contents when last drawn. */
     private int sideContent;
     private int pageContent;
@@ -161,6 +210,11 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         {
             restore();
         }
+        if (!opened)
+        {
+            opened = true;
+            QuestSounds.pageTurn();
+        }
         search = new EditBox(font, sx0 + 1, topY + 1, sx1 - sx0 - 2, 16, Component.literal("Search"));
         search.setHint(Component.literal("Search quests"));
         search.setValue(searchText);
@@ -183,6 +237,13 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         topButtonsX = x;
         addRenderableWidget(Button.builder(Component.literal("Pack map"), b -> openMap()).bounds(sx0, bottom - 16, sx1 - sx0, 16)
                 .tooltip(Tooltip.create(Component.literal("Every mod of the pack and the links between them"))).build());
+        addRenderableWidget(Button.builder(Component.literal(ClientSettings.sounds() ? "Sounds: on" : "Sounds: off"), b ->
+                {
+                    ClientSettings.setSounds(!ClientSettings.sounds());
+                    QuestSounds.click();
+                    rebuildWidgets();
+                }).bounds(sx0, bottom - 34, sx1 - sx0, 16)
+                .tooltip(Tooltip.create(Component.literal("The book's page, click, hover and completion sounds"))).build());
         if (page == BookState.Page.LESSON)
         {
             addRenderableWidget(Button.builder(Component.literal("< Lessons"), b -> back()).bounds(cx0, bodyTop, 58, 16).build());
@@ -200,6 +261,23 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             addRenderableWidget(Button.builder(Component.literal("< Back"), b -> back()).bounds(cx0, bodyTop, 50, 16).build());
         }
         refreshCardButtons();
+    }
+
+    /** The summary panel covers the book: its buttons hide until it closes. */
+    private void hideWidgetsUnderPanel()
+    {
+        if (summary == null)
+        {
+            return;
+        }
+        for (GuiEventListener child : children())
+        {
+            if (child instanceof AbstractWidget widget)
+            {
+                widget.visible = false;
+            }
+        }
+        setFocused(null);
     }
 
     /** Adds a top-bar button ending at {@code right}; returns where the next one ends. */
@@ -222,6 +300,12 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         cardButtons.forEach(this::removeWidget);
         cardButtons.clear();
         cardButtonsTop = bottom;
+        addCardButtons();
+        hideWidgetsUnderPanel();
+    }
+
+    private void addCardButtons()
+    {
         Optional<Quest> quest = page == BookState.Page.LESSON ? selected() : Optional.empty();
         if (quest.isEmpty())
         {
@@ -240,9 +324,9 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 {
                     QuestClient.reset(q);
                 }
-                else
+                else if (QuestClient.complete(q))
                 {
-                    QuestClient.complete(q);
+                    QuestFeedback.completed(List.of(q));
                 }
             }).bounds(x, y, w, 16).build()));
             y -= 18;
@@ -285,10 +369,10 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             lessonIndex = r.lesson();
             selectedQuest = r.quest();
             beforeMap = page == BookState.Page.MAP && selectedQuest != null ? BookState.Page.LESSON : BookState.Page.CHAPTER;
-            pathScroll = 0;
+            pathScroll.set(0);
             if (page == BookState.Page.LESSON && selectedQuest != null)
             {
-                scrollTo(selectedQuest);
+                scrollTo(selectedQuest, false);
             }
             return;
         }
@@ -310,7 +394,8 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     {
         String lesson = chapter().map(c -> BookIndex.lesson(c, lessonIndex).name()).orElse("");
         boolean keepQuest = page == BookState.Page.LESSON || (page == BookState.Page.MAP && beforeMap == BookState.Page.LESSON);
-        BookMemory.update(new BookState(page, chapterId, lesson, lessonIndex, keepQuest ? selectedQuest : "", BookMemory.hud()));
+        BookMemory.update(new BookState(page, chapterId, lesson, lessonIndex, keepQuest ? selectedQuest : "", BookMemory.hud(),
+                BookMemory.state().seen()));
     }
 
     private void show(String chapter, int lesson, String quest)
@@ -319,37 +404,75 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         chapterId = chapter;
         lessonIndex = lesson;
         selectedQuest = quest;
-        cardScroll = 0;
-        pathScroll = 0;
+        cardScroll.set(0);
+        pathScroll.set(0);
         if (quest != null)
         {
-            scrollTo(quest);
+            scrollTo(quest, false);
         }
     }
 
-    /** Scrolls the path so the quest's node sits in the middle of the view. */
-    private void scrollTo(String questId)
+    /** Scrolls the path so the quest's node sits in the middle of the view, gliding there or at once. */
+    private void scrollTo(String questId, boolean glide)
     {
         chapter().ifPresent(c ->
         {
             LessonPath.Layout layout = LessonPath.of(BookIndex.quests(c, BookIndex.lesson(c, lessonIndex)));
             layout.node(questId).ifPresent(n ->
             {
-                int centre = 4 + 14 + STAR_R + 2 + n.row() * ROW_H;
-                pathScroll = Math.max(0, centre - (bottom - pageTop) / 2);
+                int target = Math.max(0, nodeTop(n) - (bottom - pageTop) / 2);
+                if (glide)
+                {
+                    pathScroll.glideTo(target, now);
+                }
+                else
+                {
+                    pathScroll.set(target);
+                }
             });
         });
     }
 
+    /** Where a node's centre is in the path's scrolled content. */
+    private static int nodeTop(LessonPath.Node n)
+    {
+        return 4 + 14 + STAR_R + 2 + n.row() * ROW_H;
+    }
+
+    /** Glides the path just enough to show the quest's node with a row to spare, if it is out of view. */
+    private void reveal(String questId)
+    {
+        chapter().ifPresent(c -> LessonPath.of(BookIndex.quests(c, BookIndex.lesson(c, lessonIndex))).node(questId).ifPresent(n ->
+        {
+            int y = nodeTop(n);
+            int view = bottom - pageTop;
+            int scroll = pathScroll.value();
+            if (y - ROW_H < scroll)
+            {
+                pathScroll.glideTo(y - ROW_H, now);
+            }
+            else if (y + ROW_H > scroll + view)
+            {
+                pathScroll.glideTo(y + ROW_H - view, now);
+            }
+        }));
+    }
+
     private void openChapter(String modId)
     {
+        boolean turn = page != BookState.Page.CHAPTER || !Objects.equals(chapterId, modId);
         page = BookState.Page.CHAPTER;
         chapterId = modId;
         lessonIndex = 0;
+        lessonFocus = -1;
         selectedQuest = null;
-        pageScroll = 0;
+        pageScroll.set(0);
         remember();
         rebuildWidgets();
+        if (turn)
+        {
+            QuestSounds.pageTurn();
+        }
     }
 
     private void openLesson(int index)
@@ -357,10 +480,11 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         page = BookState.Page.LESSON;
         lessonIndex = index;
         selectedQuest = null;
-        pathScroll = 0;
-        cardScroll = 0;
+        pathScroll.set(0);
+        cardScroll.set(0);
         remember();
         rebuildWidgets();
+        QuestSounds.pageTurn();
     }
 
     private void openMap()
@@ -368,6 +492,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         if (page != BookState.Page.MAP)
         {
             beforeMap = page;
+            QuestSounds.pageTurn();
         }
         page = BookState.Page.MAP;
         map.reset();
@@ -381,6 +506,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         if (page == BookState.Page.LESSON)
         {
             page = BookState.Page.CHAPTER;
+            lessonFocus = lessonIndex;
             selectedQuest = null;
         }
         else if (page == BookState.Page.MAP && chapterId != null)
@@ -393,12 +519,17 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         }
         remember();
         rebuildWidgets();
+        QuestSounds.pageTurn();
     }
 
     private void select(String questId)
     {
+        if (!Objects.equals(selectedQuest, questId))
+        {
+            QuestSounds.click();
+        }
         selectedQuest = questId;
-        cardScroll = 0;
+        cardScroll.set(0);
         remember();
         refreshCardButtons();
     }
@@ -409,16 +540,26 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     {
         QuestClient.graph().flatMap(g -> BookIndex.locate(g, questId)).ifPresent(where ->
         {
+            if (page == BookState.Page.LESSON && where.chapterId().equals(chapterId) && where.lesson() == lessonIndex)
+            {
+                select(questId);
+                reveal(questId);
+                return;
+            }
             show(where.chapterId(), where.lesson(), questId);
             remember();
             rebuildWidgets();
+            QuestSounds.pageTurn();
         });
     }
 
     @Override
     public void tick(Quest quest, SubTask task)
     {
-        QuestClient.completeTask(quest.id(), task.id());
+        if (QuestClient.completeTask(quest.id(), task.id()))
+        {
+            QuestSounds.click();
+        }
     }
 
     private void continueQuest()
@@ -430,9 +571,18 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             flash(graph.isEmpty() ? "No tutorial yet." : "Nothing to do now: every quest is done or locked.");
             return;
         }
+        boolean turn = page != BookState.Page.LESSON || !next.get().chapterId().equals(chapterId) || next.get().lesson() != lessonIndex;
         show(next.get().chapterId(), next.get().lesson(), next.get().questId());
         remember();
         rebuildWidgets();
+        if (turn)
+        {
+            QuestSounds.pageTurn();
+        }
+        else
+        {
+            QuestSounds.click();
+        }
     }
 
     private void flash(String text)
@@ -461,6 +611,9 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick)
     {
+        now = Util.getMillis();
+        frameDt = lastFrame < 0 ? 0 : Math.min(100, now - lastFrame);
+        lastFrame = now;
         Optional<QuestGraph> graph = QuestClient.graph();
         if (seenRevision != QuestClient.revision())
         {
@@ -497,6 +650,14 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             return;
         }
         QuestProgress progress = QuestClient.progress();
+        if (fresh == null)
+        {
+            fresh = new HashSet<>(Unlocks.fresh(BookMemory.state().seen(), Unlocks.available(graph.get(), progress)));
+        }
+        if (summary == null)
+        {
+            QuestFeedback.nextFinished().flatMap(lesson -> summarise(graph.get(), progress, lesson)).ifPresent(this::openSummary);
+        }
         renderTopLine(g, graph.get(), progress);
         renderSidebar(g, graph.get(), progress);
         switch (page)
@@ -506,11 +667,41 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             case MAP -> renderMapPage(g, graph.get(), progress);
         }
         super.render(g, mouseX, mouseY, partialTick);
-        Hits.Hit hit = hits.at(mouseX, mouseY);
-        if (hit != null && hit.tooltip() != null && !overWidget(mouseX, mouseY))
+        if (summary != null)
         {
-            g.renderComponentTooltip(font, hit.tooltip().get(), mouseX, mouseY);
+            renderSummary(g);
         }
+        boolean overWidget = overWidget(mouseX, mouseY);
+        if (hoverSound.hover(overWidget ? null : hits.keyAt(mouseX, mouseY), now))
+        {
+            QuestSounds.hover();
+        }
+        Hits.Hit hit = hits.at(mouseX, mouseY);
+        if (hit != null && hit.tooltip() != null && !overWidget)
+        {
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 500);
+            g.renderComponentTooltip(font, hit.tooltip().get(), mouseX, mouseY);
+            g.pose().popPose();
+        }
+    }
+
+    /** Quests unlocked since the last opening that no node has flashed for yet. */
+    private boolean waiting(Quest q)
+    {
+        return fresh != null && fresh.contains(q.id()) && !flashed.contains(q.id());
+    }
+
+    private boolean anyWaiting(List<Quest> quests)
+    {
+        return fresh != null && !fresh.isEmpty() && quests.stream().anyMatch(this::waiting);
+    }
+
+    /** A small pulsing dot: this chapter or lesson has quests unlocked since the last opening. */
+    private void newDot(GuiGraphics g, int x, int y)
+    {
+        g.fill(x - 2, y - 2, x + 3, y + 3, 0xFF000000);
+        g.fill(x - 1, y - 1, x + 2, y + 2, BookDraw.alpha(BookDraw.AVAILABLE, 0.55 + 0.45 * Motion.pulse(now, PULSE_MILLIS)));
     }
 
     private boolean overWidget(double x, double y)
@@ -564,11 +755,11 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     private void renderSidebar(GuiGraphics g, QuestGraph graph, QuestProgress progress)
     {
         int top = bodyTop;
-        int listBottom = bottom - 19;
-        sideScroll = Mth.clamp(sideScroll, 0, Math.max(0, sideContent - (listBottom - top)));
+        int listBottom = bottom - SIDE_BUTTONS;
+        int scroll = sideScroll.update(now, Math.max(0, sideContent - (listBottom - top)));
         g.enableScissor(sx0, top, sx1, listBottom);
         hits.pushClip(sx0, top, sx1, listBottom);
-        int y = top + 1 - sideScroll;
+        int y = top + 1 - scroll;
         int w = sx1 - sx0;
         for (BookIndex.Group group : BookIndex.groups(graph))
         {
@@ -577,6 +768,11 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             for (Chapter c : group.chapters())
             {
                 int rowBottom = y + SIDE_ROW - 1;
+                if (!Clicks.visible(y, rowBottom, top, listBottom, 0))
+                {
+                    y += SIDE_ROW;
+                    continue;
+                }
                 if (c.modId().equals(chapterId) && page != BookState.Page.MAP)
                 {
                     g.fill(sx0, y, sx1, rowBottom, 0x40E0C080);
@@ -589,16 +785,20 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 g.drawString(font, TextWrap.ellipsize(c.title(), w - 25, font::width), sx0 + 21, y + 3, matches(c) ? WHITE : FAINT, false);
                 double fraction = progress.fractionDone(c);
                 BookDraw.bar(g, sx0 + 21, y + 14, w - 25, 3, fraction, fraction >= 1 ? BookDraw.DONE : 0xFFC09040);
+                if (anyWaiting(c.quests()))
+                {
+                    newDot(g, sx0 + 4, y + 4);
+                }
                 String id = c.modId();
-                hits.add(sx0, y, sx1, rowBottom, () -> openChapter(id), () -> chapterTooltip(c, progress));
+                hits.add("c:" + id, sx0, y, sx1, rowBottom, () -> openChapter(id), () -> chapterTooltip(c, progress));
                 y += SIDE_ROW;
             }
             y += 4;
         }
-        sideContent = y + sideScroll - top;
+        sideContent = y + scroll - top;
         hits.popClip();
         g.disableScissor();
-        BookDraw.scrollbar(g, sx1 - 2, top, listBottom, sideContent, sideScroll);
+        BookDraw.scrollbar(g, sx1 - 2, top, listBottom, sideContent, scroll);
     }
 
     private List<Component> chapterTooltip(Chapter c, QuestProgress progress)
@@ -621,12 +821,12 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         }
         Chapter chapter = open.get();
         int top = bodyTop;
-        pageScroll = Mth.clamp(pageScroll, 0, Math.max(0, pageContent - (bottom - top)));
+        int scroll = pageScroll.update(now, Math.max(0, pageContent - (bottom - top)));
         g.enableScissor(cx0, top, cx1, bottom);
         hits.pushClip(cx0, top, cx1, bottom);
         int x = cx0 + 4;
         int w = cx1 - cx0 - 10;
-        int y0 = top + 2 - pageScroll;
+        int y0 = top + 2 - scroll;
         BookDraw.item(g, BookDraw.stack(chapter.icon()), x, y0, 2f);
         int ty = text(g, Component.literal(chapter.title()).withStyle(ChatFormatting.BOLD), x + 40, y0 + 2, w - 40, WHITE);
         List<Chapter.Section> lessons = BookIndex.lessons(chapter);
@@ -643,8 +843,15 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         g.drawString(font, "LESSONS", x, y + 2, HEADING, false);
         y += 14;
         int barW = 44;
+        lessonRowTops.clear();
         for (int i = 0; i < lessons.size(); i++)
         {
+            lessonRowTops.add(y - y0);
+            if (!Clicks.visible(y, y + LESSON_ROW, top, bottom, 0))
+            {
+                y += LESSON_ROW;
+                continue;
+            }
             Chapter.Section lesson = lessons.get(i);
             List<Quest> quests = BookIndex.quests(chapter, lesson);
             List<Quest> ordered = LessonPath.order(quests);
@@ -655,9 +862,22 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             boolean shown = quests.stream().anyMatch(this::matches)
                     && (!availableOnly || quests.stream().anyMatch(q -> status(q, graph) == QuestStatus.AVAILABLE));
             int rowBottom = y + LESSON_ROW - 3;
-            g.fill(x - 2, y, x + w + 2, rowBottom, hits.hover(x - 2, y, x + w + 2, rowBottom) ? 0x30FFFFFF : 0x14FFFFFF);
+            boolean hover = hits.hover(x - 2, y, x + w + 2, rowBottom);
+            g.fill(x - 2, y, x + w + 2, rowBottom, hover ? 0x30FFFFFF : 0x14FFFFFF);
+            if (i == lessonFocus)
+            {
+                g.renderOutline(x - 2, y, w + 4, rowBottom - y, BookDraw.alpha(0xFFFFFF, 0.5 + 0.4 * Motion.pulse(now, PULSE_MILLIS)));
+            }
+            double lift = Motion.outCubic(glow.toward("l:" + chapter.modId() + "/" + i, hover, frameDt));
+            g.pose().pushPose();
+            BookDraw.scaleAround(g, x + 13, y + 14, 1 + 0.12 * lift);
             BookDraw.node(g, shape, x + 13, y + 14, shape == NodeShape.STAR ? 13 : 11, BookDraw.statusColor(lp.status()),
                     BookDraw.stack(icon), !shown);
+            g.pose().popPose();
+            if (anyWaiting(quests))
+            {
+                newDot(g, x + 3, y + 4);
+            }
             String count = lp.done() + "/" + lp.total();
             int textW = w - 32 - barW - font.width(count) - 10;
             String name = (i + 1) + ". " + lesson.name();
@@ -671,13 +891,13 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             BookDraw.bar(g, x + w - font.width(count) - 4 - barW, y + 12, barW, 4, lp.fraction(),
                     lp.complete() ? BookDraw.DONE : BookDraw.AVAILABLE);
             int index = i;
-            hits.add(x - 2, y, x + w + 2, rowBottom, () -> openLesson(index), () -> lessonTooltip(lesson, lp));
+            hits.add("l:" + index, x - 2, y, x + w + 2, rowBottom, () -> openLesson(index), () -> lessonTooltip(lesson, lp));
             y += LESSON_ROW;
         }
         pageContent = y - y0 + 6;
         hits.popClip();
         g.disableScissor();
-        BookDraw.scrollbar(g, cx1 - 3, top, bottom, pageContent, pageScroll);
+        BookDraw.scrollbar(g, cx1 - 3, top, bottom, pageContent, scroll);
     }
 
     private List<Component> lessonTooltip(Chapter.Section lesson, BookIndex.LessonProgress lp)
@@ -718,10 +938,12 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         g.drawString(font, TextWrap.ellipsize(header, hw, font::width), hx, bodyTop + 4, WHITE, false);
 
         int top = pageTop;
-        pathScroll = Mth.clamp(pathScroll, 0, Math.max(0, pathContent - (bottom - top)));
+        // The path's height is known from the layout, so a restored scroll is not cut off on the first frame.
+        pathContent = 22 + layout.nodes().size() * ROW_H;
+        int scroll = pathScroll.update(now, Math.max(0, pathContent - (bottom - top)));
         g.enableScissor(cx0, top, pathX1, bottom);
         hits.pushClip(cx0, top, pathX1, bottom);
-        int y0 = top + 4 - pathScroll;
+        int y0 = top + 4 - scroll;
         String done = lp.done() + "/" + lp.total() + " done";
         g.drawString(font, done, cx0 + 4, y0, MUTED, false);
         BookDraw.bar(g, cx0 + 8 + font.width(done), y0 + 3, Mth.clamp(pathX1 - cx0 - 16 - font.width(done), 10, 80), 3,
@@ -734,11 +956,15 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         {
             at.put(n.questId(), new int[]{baseX + n.step() * step, rowsTop + STAR_R + 2 + n.row() * ROW_H});
         }
-        // Lines first, then nodes and titles, so no line is ever drawn over text.
+        // Lines first, then nodes and titles, so no line is ever drawn over text. What lies outside the view is skipped.
         for (LessonPath.Edge e : layout.edges())
         {
             int[] a = at.get(e.from());
             int[] b = at.get(e.to());
+            if (!Clicks.visible(a[1], b[1], top, bottom, STAR_R))
+            {
+                continue;
+            }
             NodeShape sa = shape(byId.get(e.from()), layout);
             NodeShape sb = shape(byId.get(e.to()), layout);
             int color = progress.isDone(e.from()) ? BookDraw.LINE_DONE : BookDraw.LINE;
@@ -754,26 +980,48 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 g.fill(lx, b[1], b[0] - side(sb), b[1] + 1, color);
             }
         }
+        double pulse = Motion.pulse(now, PULSE_MILLIS);
         for (LessonPath.Node n : layout.nodes())
         {
             Quest q = byId.get(n.questId());
             int[] p = at.get(q.id());
+            if (!Clicks.visible(p[1] - ROW_H / 2, p[1] + ROW_H / 2, top, bottom, STAR_R))
+            {
+                continue;
+            }
             QuestStatus st = status(q, graph);
             boolean milestone = layout.milestone().map(q.id()::equals).orElse(false);
             NodeShape shape = NodeShape.of(q, milestone);
             int r = radius(shape);
             boolean shown = matches(q) && (!availableOnly || st == QuestStatus.AVAILABLE);
+            String key = "q:" + q.id();
+            boolean hover = hits.hover(p[0] - r, p[1] - r, p[0] + r, p[1] + r);
+            double lift = Motion.outCubic(glow.toward(key, hover, frameDt));
+            g.pose().pushPose();
+            BookDraw.scaleAround(g, p[0], p[1], 1 + 0.15 * lift);
+            if (fresh != null && fresh.contains(q.id()))
+            {
+                // Unlocked since the book was last open: a ring that spreads and fades, once.
+                flashed.add(q.id());
+                double f = glow.once("new:" + q.id(), now);
+                if (f > 0)
+                {
+                    BookDraw.shape(g, shape, p[0], p[1], r + 3 + (int) Math.round((1 - f) * 9), BookDraw.alpha(BookDraw.AVAILABLE, 0.8 * f));
+                }
+            }
             if (q.id().equals(selectedQuest))
             {
+                BookDraw.shape(g, shape, p[0], p[1], r + 5 + (int) Math.round(pulse * 2), BookDraw.alpha(0xFFFFFF, 0.15 + 0.3 * pulse));
                 BookDraw.shape(g, shape, p[0], p[1], r + 3, 0xFFFFFFFF);
             }
-            else if (hits.hover(p[0] - r, p[1] - r, p[0] + r, p[1] + r))
+            else if (lift > 0)
             {
-                BookDraw.shape(g, shape, p[0], p[1], r + 2, 0x90FFFFFF);
+                BookDraw.shape(g, shape, p[0], p[1], r + 2, BookDraw.alpha(0xFFFFFF, 0.56 * lift));
             }
             BookDraw.node(g, shape, p[0], p[1], r, BookDraw.statusColor(st), BookDraw.stack(q.icon()), !shown);
+            g.pose().popPose();
             Supplier<List<Component>> tip = () -> nodeTooltip(q, st, milestone);
-            hits.add(p[0] - r, p[1] - r, p[0] + r, p[1] + r, () -> select(q.id()), tip);
+            hits.add(key, p[0] - r, p[1] - r, p[0] + r, p[1] + r, () -> select(q.id()), tip);
 
             int lx = p[0] + r + 5;
             List<String> lines = title(q, pathX1 - 4 - lx);
@@ -793,7 +1041,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 widest = Math.max(widest, font.width(c));
                 ly += 9;
             }
-            hits.add(lx, p[1] - h / 2, lx + widest + 1, p[1] - h / 2 + lines.size() * 9, () -> select(q.id()), tip);
+            hits.add(key, lx, p[1] - h / 2, lx + widest + 1, p[1] - h / 2 + lines.size() * 9, () -> select(q.id()), tip);
             int bx = lx;
             for (int i = 0; i < Math.min(MAX_BADGES, badges.size()); i++)
             {
@@ -805,7 +1053,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 }
                 int frame = progress.isDone(badge.questId()) ? BookDraw.DONE : badge.link() ? BookDraw.LINK : BookDraw.ELSEWHERE;
                 BookDraw.badge(g, bx, ly + 1, frame, BookDraw.stack(other.get().icon()));
-                hits.add(bx, ly + 1, bx + 10, ly + 11, () -> open(badge.questId()),
+                hits.add("b:" + q.id() + ">" + badge.questId(), bx, ly + 1, bx + 10, ly + 11, () -> open(badge.questId()),
                         () -> badgeTooltip(graph, chapter, q, badge, other.get()));
                 bx += 12;
             }
@@ -814,27 +1062,34 @@ public class QuestScreen extends Screen implements QuestCard.Nav
                 g.drawString(font, "+" + (badges.size() - MAX_BADGES), bx + 1, ly + 2, MUTED, false);
             }
         }
-        pathContent = rowsTop + layout.nodes().size() * ROW_H + 8 - y0;
         hits.popClip();
         g.disableScissor();
-        BookDraw.scrollbar(g, pathX1 - 2, top, bottom, pathContent, pathScroll);
+        BookDraw.scrollbar(g, pathX1 - 2, top, bottom, pathContent, scroll);
 
         g.fill(cardX0, top, cx1, bottom, CARD);
         g.fill(cardX0, top, cardX0 + 1, bottom, RULE);
-        cardScroll = Mth.clamp(cardScroll, 0, Math.max(0, cardContent - (cardButtonsTop - top)));
+        if (!Objects.equals(cardFor, selectedQuest))
+        {
+            cardFor = selectedQuest;
+            cardAnim = Anim.from(now, CARD_SLIDE_MILLIS);
+        }
+        // The card slides in from the right when another quest is chosen.
+        int slide = (int) Math.round((1 - cardAnim.eased(now, Motion::outCubic)) * CARD_SLIDE_PX);
+        int cscroll = cardScroll.update(now, Math.max(0, cardContent - (cardButtonsTop - top)));
         g.enableScissor(cardX0 + 1, top, cx1, cardButtonsTop);
         hits.pushClip(cardX0 + 1, top, cx1, cardButtonsTop);
-        int cy0 = top + 5 - cardScroll;
+        int cy0 = top + 5 - cscroll;
         int cw = cx1 - cardX0 - 13;
+        int cx = cardX0 + 6 + slide;
         QuestCard card = new QuestCard(font, hits, graph, progress, q -> status(q, graph), this);
         Quest chosen = selectedQuest == null ? null : byId.get(selectedQuest);
         int end = chosen != null
-                ? card.quest(g, chapter, lesson, ids, chosen, layout.milestone().map(chosen.id()::equals).orElse(false), cardX0 + 6, cy0, cw)
-                : card.lesson(g, chapter, lesson, lessonIndex, lessons.size(), lp, layout.milestone().map(byId::get), cardX0 + 6, cy0, cw);
+                ? card.quest(g, chapter, lesson, ids, chosen, layout.milestone().map(chosen.id()::equals).orElse(false), cx, cy0, cw)
+                : card.lesson(g, chapter, lesson, lessonIndex, lessons.size(), lp, layout.milestone().map(byId::get), cx, cy0, cw);
         cardContent = end - cy0 + 8;
         hits.popClip();
         g.disableScissor();
-        BookDraw.scrollbar(g, cx1 - 3, top, cardButtonsTop, cardContent, cardScroll);
+        BookDraw.scrollbar(g, cx1 - 3, top, cardButtonsTop, cardContent, cscroll);
     }
 
     private static NodeShape shape(Quest q, LessonPath.Layout layout)
@@ -918,7 +1173,151 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         g.drawString(font, TextWrap.ellipsize(header, cx1 - hx, font::width), hx, bodyTop + 4, WHITE, false);
         map.render(g, font, graph, progress, q -> status(q, graph), c -> matches(c)
                         && (!availableOnly || c.quests().stream().anyMatch(q -> status(q, graph) == QuestStatus.AVAILABLE)),
-                hits, this::openChapter, cx0, pageTop, cx1, bottom);
+                hits, this::openChapter, now, cx0, pageTop, cx1, bottom);
+    }
+
+    // ------------------------------------------------------------------ lesson summary
+
+    /**
+     * What the summary panel shows for a finished lesson: its chapter, name, icon and quest count,
+     * the quests of other lessons it unlocked, and the next lesson of the chapter (-1 for none).
+     */
+    private record Summary(String chapterId, String chapterTitle, int lesson, String name, String icon, int quests,
+                           List<Quest> unlocked, int next, String nextName)
+    {
+    }
+
+    private Optional<Summary> summarise(QuestGraph graph, QuestProgress progress, LessonDone.Lesson finished)
+    {
+        return graph.chapter(finished.chapterId()).map(chapter ->
+        {
+            List<Chapter.Section> lessons = BookIndex.lessons(chapter);
+            int index = Mth.clamp(finished.index(), 0, lessons.size() - 1);
+            List<Quest> quests = BookIndex.quests(chapter, lessons.get(index));
+            Set<String> own = quests.stream().map(Quest::id).collect(Collectors.toSet());
+            List<Quest> unlocked = ProgressEvaluator.unlockedBy(graph, progress, quests).stream()
+                    .filter(q -> !own.contains(q.id())).toList();
+            int next = index + 1 < lessons.size() ? index + 1 : -1;
+            return new Summary(chapter.modId(), chapter.title(), index, finished.name(), QuestFeedback.icon(chapter, index),
+                    quests.size(), unlocked, next, next < 0 ? "" : lessons.get(next).name());
+        });
+    }
+
+    private void openSummary(Summary s)
+    {
+        summary = s;
+        summaryAnim = Anim.from(now, PANEL_MILLIS);
+        hideWidgetsUnderPanel();
+    }
+
+    private void closeSummary()
+    {
+        summary = null;
+        rebuildWidgets();
+    }
+
+    /** The panel's main action: the next lesson of the chapter, else Continue. */
+    private void summaryNext()
+    {
+        Summary s = summary;
+        closeSummary();
+        if (s.next() >= 0)
+        {
+            chapterId = s.chapterId();
+            openLesson(s.next());
+        }
+        else
+        {
+            continueQuest();
+        }
+    }
+
+    /**
+     * "Lesson complete!" over the dimmed book: the lesson's icon, name and chapter, its quest count,
+     * the quests it unlocked (each opens its quest) and two buttons. It grows in with a small pop.
+     */
+    private void renderSummary(GuiGraphics g)
+    {
+        Summary s = summary;
+        double t = summaryAnim.progress(now);
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 400);
+        g.fill(0, 0, width, height, BookDraw.alpha(0x000000, 0.55 * Motion.outCubic(t)));
+        hits.add(null, 0, 0, width, height, () -> { }, null);
+        int shownUnlocks = Math.min(4, s.unlocked().size());
+        int pw = Math.min(240, cx1 - cx0 - 16);
+        int ph = 92 + (shownUnlocks > 0 ? 12 + shownUnlocks * 18 + (s.unlocked().size() > shownUnlocks ? 10 : 0) : 0);
+        int px = (cx0 + cx1) / 2 - pw / 2;
+        int py = Math.max(topY, (topY + bottom) / 2 - ph / 2);
+        double scale = Motion.outBack(t);
+        BookDraw.scaleAround(g, px + pw / 2.0, py + ph / 2.0, Math.max(0.01, scale));
+        g.fill(px - 2, py - 2, px + pw + 2, py + ph + 2, COVER_EDGE);
+        g.fill(px, py, px + pw, py + ph, 0xFF2B2723);
+        g.renderOutline(px + 2, py + 2, pw - 4, ph - 4, BookDraw.DONE);
+        BookDraw.bigNode(g, NodeShape.STAR, px + 26, py + 30, 20, BookDraw.DONE, BookDraw.stack(s.icon()));
+        int tx = px + 54;
+        int tw = pw - 60;
+        g.drawString(font, Component.literal("Lesson complete!").withStyle(ChatFormatting.BOLD), tx, py + 10, 0xE0B030, false);
+        g.drawString(font, TextWrap.ellipsize(s.name(), tw, font::width), tx, py + 23, WHITE, false);
+        g.drawString(font, TextWrap.ellipsize(s.chapterTitle(), tw, font::width), tx, py + 34, MUTED, false);
+        String count = s.quests() + (s.quests() == 1 ? " quest done" : " quests done");
+        g.drawString(font, count, tx, py + 45, MUTED, false);
+        int y = py + 60;
+        boolean live = t >= 1;
+        if (shownUnlocks > 0)
+        {
+            g.drawString(font, "UNLOCKED", px + 8, y, HEADING, false);
+            y += 12;
+            for (int i = 0; i < shownUnlocks; i++)
+            {
+                Quest q = s.unlocked().get(i);
+                boolean hover = live && hits.hover(px + 6, y - 1, px + pw - 6, y + 17);
+                if (hover)
+                {
+                    g.fill(px + 6, y - 1, px + pw - 6, y + 17, 0x30FFFFFF);
+                }
+                g.renderItem(BookDraw.stack(q.icon()), px + 8, y);
+                g.drawString(font, TextWrap.ellipsize(q.title(), pw - 40, font::width), px + 28, y + 4, WHITE, false);
+                if (live)
+                {
+                    String id = q.id();
+                    hits.add("u:" + id, px + 6, y - 1, px + pw - 6, y + 17, () ->
+                    {
+                        closeSummary();
+                        open(id);
+                    }, () -> List.of(Component.literal("Open " + q.title())));
+                }
+                y += 18;
+            }
+            if (s.unlocked().size() > shownUnlocks)
+            {
+                g.drawString(font, "and " + (s.unlocked().size() - shownUnlocks) + " more", px + 28, y, FAINT, false);
+                y += 10;
+            }
+        }
+        int by = py + ph - 24;
+        int half = (pw - 20) / 2;
+        String main = s.next() >= 0 ? "Next lesson" : "Continue";
+        String mainTip = s.next() >= 0 ? "Open \"" + s.nextName() + "\" (Enter)" : "Open the next available quest (Enter)";
+        panelButton(g, px + 8, by, half, main, live, this::summaryNext, mainTip);
+        panelButton(g, px + pw - 8 - half, by, half, "Close", live, this::closeSummary, "Back to the book (Esc or Backspace)");
+        g.pose().popPose();
+    }
+
+    private void panelButton(GuiGraphics g, int x, int y, int w, String label, boolean live, Runnable action, String tooltip)
+    {
+        boolean hover = live && hits.hover(x, y, x + w, y + 16);
+        g.fill(x, y, x + w, y + 16, 0xFF000000);
+        g.fill(x + 1, y + 1, x + w - 1, y + 15, hover ? 0xFF6A5A40 : 0xFF4A4036);
+        g.drawCenteredString(font, label, x + w / 2, y + 4, WHITE);
+        if (live)
+        {
+            hits.add("p:" + label, x, y, x + w, y + 16, () ->
+            {
+                QuestSounds.click();
+                action.run();
+            }, () -> List.of(Component.literal(tooltip)));
+        }
     }
 
     private int text(GuiGraphics g, Component text, int x, int y, int w, int color)
@@ -949,6 +1348,16 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button)
     {
+        now = Util.getMillis();
+        if (summary != null)
+        {
+            Hits.Hit hit = hits.at(mouseX, mouseY);
+            if (button == 0 && hit != null && hit.action() != null)
+            {
+                hit.action().run();
+            }
+            return true;
+        }
         if (search != null && getFocused() == search && !search.isMouseOver(mouseX, mouseY))
         {
             setFocused(null);
@@ -961,6 +1370,18 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         {
             return false;
         }
+        boolean twice = clicks.click(mouseX, mouseY, now);
+        if (twice && page == BookState.Page.LESSON && inside(mouseX, mouseY, cx0, pageTop, pathX1, bottom))
+        {
+            // Double-click: centre the path on the quest under the mouse, else on the selected one.
+            String key = hits.keyAt(mouseX, mouseY);
+            String quest = key != null && key.startsWith("q:") ? key.substring(2) : selectedQuest;
+            if (quest != null)
+            {
+                scrollTo(quest, true);
+            }
+            return true;
+        }
         Hits.Hit hit = hits.at(mouseX, mouseY);
         if (hit != null && hit.action() != null)
         {
@@ -969,7 +1390,12 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         }
         if (page == BookState.Page.MAP && inside(mouseX, mouseY, cx0, pageTop, cx1, bottom))
         {
-            map.startDrag();
+            if (twice)
+            {
+                map.centre(cx0, pageTop, cx1, bottom, mouseX, mouseY);
+                return true;
+            }
+            map.startDrag(now);
             return true;
         }
         return false;
@@ -978,14 +1404,14 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button)
     {
-        map.stopDrag();
+        map.stopDrag(Util.getMillis());
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY)
     {
-        if (page == BookState.Page.MAP && button == 0 && map.drag(dragX, dragY))
+        if (page == BookState.Page.MAP && button == 0 && map.drag(dragX, dragY, Util.getMillis()))
         {
             return true;
         }
@@ -995,10 +1421,14 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta)
     {
-        int amount = (int) Math.round(-delta * 20);
-        if (inside(mouseX, mouseY, sx0, bodyTop, sx1, bottom - 19))
+        if (summary != null)
         {
-            sideScroll = Math.max(0, sideScroll + amount);
+            return true;
+        }
+        double amount = -delta * WHEEL_STEP;
+        if (inside(mouseX, mouseY, sx0, bodyTop, sx1, bottom - SIDE_BUTTONS))
+        {
+            sideScroll.wheel(amount);
             return true;
         }
         switch (page)
@@ -1007,7 +1437,7 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             {
                 if (inside(mouseX, mouseY, cx0, bodyTop, cx1, bottom))
                 {
-                    pageScroll = Math.max(0, pageScroll + amount);
+                    pageScroll.wheel(amount);
                     return true;
                 }
             }
@@ -1015,12 +1445,12 @@ public class QuestScreen extends Screen implements QuestCard.Nav
             {
                 if (inside(mouseX, mouseY, cx0, pageTop, pathX1, bottom))
                 {
-                    pathScroll = Math.max(0, pathScroll + amount);
+                    pathScroll.wheel(amount);
                     return true;
                 }
                 if (inside(mouseX, mouseY, cardX0, pageTop, cx1, bottom))
                 {
-                    cardScroll = Math.max(0, cardScroll + amount);
+                    cardScroll.wheel(amount);
                     return true;
                 }
             }
@@ -1039,12 +1469,49 @@ public class QuestScreen extends Screen implements QuestCard.Nav
     @Override
     public boolean keyPressed(int key, int scanCode, int modifiers)
     {
+        now = Util.getMillis();
+        if (summary != null)
+        {
+            switch (key)
+            {
+                case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_SPACE -> summaryNext();
+                case GLFW.GLFW_KEY_ESCAPE, GLFW.GLFW_KEY_BACKSPACE -> closeSummary();
+                default ->
+                {
+                    if (ClientKeys.OPEN_QUESTS.matches(key, scanCode))
+                    {
+                        onClose();
+                    }
+                }
+            }
+            return true;
+        }
         boolean typing = search != null && search.isFocused();
         if (!typing)
         {
             if (key == GLFW.GLFW_KEY_BACKSPACE)
             {
                 back();
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_TAB && page != BookState.Page.MAP)
+            {
+                nextLesson((modifiers & GLFW.GLFW_MOD_SHIFT) != 0 ? -1 : 1);
+                return true;
+            }
+            int step = switch (key)
+            {
+                case GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_LEFT -> -1;
+                case GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_RIGHT -> 1;
+                default -> 0;
+            };
+            if (step != 0 && arrow(step))
+            {
+                return true;
+            }
+            if ((key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) && page == BookState.Page.CHAPTER && lessonFocus >= 0)
+            {
+                openLesson(lessonFocus);
                 return true;
             }
             if (ClientKeys.OPEN_QUESTS.matches(key, scanCode))
@@ -1062,9 +1529,92 @@ public class QuestScreen extends Screen implements QuestCard.Nav
         return super.keyPressed(key, scanCode, modifiers);
     }
 
+    /** Tab: the next lesson of the chapter (Shift+Tab the one before), wrapping; on a chapter page, the pointed or first lesson. */
+    private void nextLesson(int delta)
+    {
+        Optional<Chapter> open = chapter();
+        if (open.isEmpty())
+        {
+            return;
+        }
+        int count = BookIndex.lessons(open.get()).size();
+        if (page == BookState.Page.CHAPTER)
+        {
+            openLesson(lessonFocus >= 0 ? Math.min(lessonFocus, count - 1) : delta > 0 ? 0 : count - 1);
+        }
+        else if (count > 1)
+        {
+            openLesson(KeyNav.cycle(lessonIndex, count, delta));
+        }
+    }
+
+    /** An arrow key: the quest before or after along the lesson's path, or the lesson row on a chapter page. */
+    private boolean arrow(int delta)
+    {
+        Optional<Chapter> open = chapter();
+        if (open.isEmpty())
+        {
+            return false;
+        }
+        Chapter c = open.get();
+        if (page == BookState.Page.LESSON)
+        {
+            List<String> order = KeyNav.pathOrder(LessonPath.of(BookIndex.quests(c, BookIndex.lesson(c, lessonIndex))));
+            KeyNav.step(order, selectedQuest, delta).ifPresent(id ->
+            {
+                select(id);
+                reveal(id);
+            });
+            return true;
+        }
+        if (page == BookState.Page.CHAPTER)
+        {
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < BookIndex.lessons(c).size(); i++)
+            {
+                rows.add(Integer.toString(i));
+            }
+            Optional<String> to = KeyNav.step(rows, lessonFocus < 0 ? null : Integer.toString(lessonFocus), delta);
+            if (to.isPresent() && Integer.parseInt(to.get()) != lessonFocus)
+            {
+                lessonFocus = Integer.parseInt(to.get());
+                QuestSounds.hover();
+                revealLessonRow(lessonFocus);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Glides the chapter page so the lesson row shows. */
+    private void revealLessonRow(int index)
+    {
+        if (index < 0 || index >= lessonRowTops.size())
+        {
+            return;
+        }
+        int rowTop = lessonRowTops.get(index);
+        int view = bottom - bodyTop - 4;
+        int scroll = pageScroll.value();
+        if (rowTop < scroll)
+        {
+            pageScroll.glideTo(rowTop, now);
+        }
+        else if (rowTop + LESSON_ROW > scroll + view)
+        {
+            pageScroll.glideTo(rowTop + LESSON_ROW - view, now);
+        }
+    }
+
     @Override
     public void removed()
     {
+        // Every quest available now counts as seen, except new ones no node has flashed for yet.
+        QuestClient.graph().filter(g -> fresh != null).ifPresent(g ->
+        {
+            BookState state = BookMemory.state();
+            BookMemory.update(state.withSeen(Unlocks.remember(state.seen(), Unlocks.available(g, QuestClient.progress()), fresh, flashed)));
+        });
         BookMemory.save();
         super.removed();
     }

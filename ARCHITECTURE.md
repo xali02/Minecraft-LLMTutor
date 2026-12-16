@@ -9,10 +9,10 @@ advancement tree is read from the integrated server.
 | Package | Responsibility |
 |---|---|
 | `quest` | The quest graph and its generation, with no client classes (GameTests use it on the server) |
-| `client/quest` | `QuestClient` (join trigger, background builds, progress), `ProgressTracker`, `QuestWriter` (LLM pass), `QuestToast`, `JeiBridge` |
+| `client/quest` | `QuestClient` (join trigger, background builds, progress), `ProgressTracker`, `QuestFeedback` (toasts, sounds and lesson summaries for completed quests), `QuestSounds`, `QuestWriter` (LLM pass), `QuestToast`, `JeiBridge` |
 | `client/screen` | The quest book: `QuestScreen` (frame, chapter list, chapter and lesson pages), `QuestCard`, `PackMapView`, `QuestHud` (pinned objective), `BookMemory` (last position per world) |
-| `client/book` | Quest book logic with no rendering: `BookIndex`, `LessonPath`, `NodeShape`, `ContinueRule`, `BookState` and `BookStore`, `TextWrap`, `QuestText` |
-| `client` | `ClientKeys`: the K key binding, the objective key and the inventory button |
+| `client/book` | Quest book logic with no rendering: `BookIndex`, `LessonPath`, `NodeShape`, `ContinueRule`, `BookState` and `BookStore`, `TextWrap`, `QuestText`; motion and input: `Motion`, `Anim`, `Glow`, `Inertia`, `Scroll`, `HoverSound`, `Clicks`, `KeyNav`; `Unlocks`, `LessonDone` |
+| `client` | `ClientKeys`: the K key binding, the objective key and the inventory button; `ClientSettings`: `config/mctutor-client.toml` |
 | `client/command` | `/aitutor` (questions, `quests rebuild [modid]`), `/mctutor export\|query`, `/mctutordebug` |
 | `client/context` | Game context collection: inventory, position, mods, `ModpackFingerprint`, `AdvancementCollector`, `ActivityRecorder` |
 | `client/knowledge` | Knowledge pack export (recipes, tags, advancement tree), `KnowledgeIndex`, `RecipeChain` |
@@ -261,7 +261,7 @@ the graph has it, then "Mods" by title. The right page is one of three pages:
   path) and a circle for any other quest; the frame colour is the status.
   Titles wrap to two lines (`TextWrap`).
 - **Pack map** (`PackMapView`): one node per chapter at its map position with
-  the mod edges; drag to pan, scroll to zoom.
+  the mod edges; drag to pan, scroll to zoom, double-click to centre.
 
 `QuestCard` draws the selected quest: status and role, what to do in the
 game's names, the lesson goal, the description as paragraphs (`QuestText`:
@@ -270,19 +270,91 @@ ticked off by a click), the recipe, and the quests it needs and unlocks and
 those of other mods linked to it, each opening its quest. Its buttons (Ask
 tutor, Show in JEI, Mark done) stay at the bottom. With no quest selected, it
 shows the lesson's goal, concept (intro) and milestone. The mouse wheel
-scrolls the chapter list, the chapter page, the path and the card.
+scrolls the chapter list, the chapter page, the path and the card (see below).
 
 `ContinueRule` picks where Continue goes: the first available core quest of
 the open chapter, lesson by lesson in path order, else of the other chapters
 in sidebar order; else the first available side or reference quest the same
 way. `BookMemory` keeps a `BookState` (page, chapter, lesson name and index,
-quest, pin) per world in `config/mctutor/book/<world>.json`, written when the
+quest, pin, seen quests) per world in `config/mctutor/book/<world>.json`, written when the
 book closes. On reopening, `BookState.resolve` follows the selected quest to
 its current lesson, else finds the lesson by name, else by index; with
 nothing saved the book opens at the Continue target. `QuestHud` is a HUD
 overlay that shows the Continue target in the top left corner while the pin is
 on (not with F1 or F3); the book's Pin button and the `TOGGLE_OBJECTIVE` key
 (not bound by default) switch it.
+
+### Motion, sounds and keys
+
+All timing is in pure classes of `client/book`, read against `Util.getMillis()`
+each frame. `Motion` has the easing curves (`outCubic`, `inOutCubic`,
+`outBack`), `approach` (exponential smoothing by half-life, the same for any
+frame rate) and `pulse` (a cosine wave); `Anim` is a one-shot progress from a
+start time. Each scrolled panel is a `Scroll`: a wheel notch pushes an
+`Inertia` (speed halving every 70 ms, integrated exactly, stopping below
+0.005 px/ms) that coasts 28 pixels in total; `glideTo` eases to a target in
+260 ms (centring a quest, keeping the arrow-key selection in view); either
+end stops the coast. `PackMapView` keeps a shown pan and zoom that approach
+their targets (half-life 45 ms); the wheel zooms the target around the
+cursor, a drag moves the pan directly, and a release within 60 ms of the last
+drag movement flings an `Inertia` per axis (half-life 120 ms).
+
+`Glow.toward` eases each node's hover level (half-life 40 ms); path nodes,
+lesson rows and map nodes scale up to 15 % (12 % for lesson rows) around
+their centre with it. The selected quest has a halo that pulses every
+1.4 s. When the selected quest changes, the card is drawn 28 pixels to the
+right and slides into place in 220 ms (its click regions move with it). Rows,
+nodes, lines and map links outside their panel are skipped (`Clicks.visible`),
+which also skips their badge lookups.
+
+`Unlocks` finds quests unlocked since the book was last open:
+`BookState.seen` (saved as `seen` in the book file) holds the quests the book
+counted as available. On opening, every available quest not in it is new
+(none when `seen` is missing, the first opening in a world). A new quest's
+node flashes once (`Glow.once`: a ring that spreads and fades over 1.4 s) the
+first time it is drawn, and until then a pulsing dot marks its chapter in the
+sidebar and its lesson row. On closing, the seen list becomes everything
+available now plus what was seen before, minus new quests never drawn, so
+they flash at the next opening.
+
+`ProgressTracker` and the Mark done button pass newly completed quests to
+`QuestFeedback`: a `QuestToast` per quest with its icon and the titles of the
+quests it unlocked (`ProgressEvaluator.unlockedBy`; a 44 pixel toast with a
+third line), and for each lesson whose quests are now all done
+(`LessonDone.finishedBy`) a lesson toast and an entry in a queue (at most 4,
+cleared on logout). The open book takes the oldest entry and shows the
+summary panel over the dimmed book with its widgets hidden: the milestone
+icon, lesson, chapter and quest count, up to 4 quests it unlocked in other
+lessons, and Next lesson (Continue after a chapter's last lesson) and Close.
+It grows in over 300 ms with `outBack`; its buttons take clicks once it is
+fully open.
+
+`QuestSounds` plays vanilla events through the sound manager as interface
+sounds: `BOOK_PAGE_TURN` (pitch 1.0, volume 1.0) when the book opens and when
+a chapter, lesson, the pack map, Continue's target in another lesson, or the
+previous page opens; `UI_BUTTON_CLICK` (1.0, 0.25) when a quest is chosen, a
+checklist line is ticked or a panel button is pressed; `UI_BUTTON_CLICK`
+(pitch 1.8, volume 0.08) on hover; `NOTE_BLOCK_CHIME` (pitch 1.4, volume 0.7)
+when quests complete; `UI_TOAST_CHALLENGE_COMPLETE` (1.0, 0.8) instead when
+that also finishes a lesson. One completion sound plays per batch of quests.
+The hover sound uses `HoverSound`: click regions carry a key (`c:`, `l:`,
+`q:`, `b:`, `m:` and the panel's rows and buttons); the sound plays when the
+key under the mouse changes to a new node, never again while it stays, and at
+most every 80 ms (a node reached sooner sounds when the gap ends, if the mouse
+is still on it). `ClientSettings` registers `bookSounds` in
+`config/mctutor-client.toml` (Forge client config); the sidebar's Sounds
+button sets and saves it, and every `QuestSounds` call checks it.
+
+Keys (not while typing in the search box): `KeyNav.pathOrder` lists a lesson's
+quests by path row; Up and Left select the one before, Down and Right the one
+after (`KeyNav.step`: stops at the ends; with nothing selected, Down picks the
+first and Up the last). On a chapter page the arrows move a pulsing outline
+over the lesson rows and Enter opens it. Tab and Shift+Tab cycle the lessons
+(`KeyNav.cycle`), or open the outlined, first or last lesson from a chapter
+page. Backspace goes back a page. `Clicks` detects a double-click (300 ms,
+4 pixels): on the path it centres the quest under the mouse or the selected
+one, on the pack map it centres the point clicked. On the summary panel Enter
+and Space take its main button, Esc and Backspace close it.
 
 ## Mod guides
 

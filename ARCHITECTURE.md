@@ -243,7 +243,7 @@ mod goes through the same steps:
    lesson's name, search words and the names of its ids (each passage shown
    once), and the `ModKnowledgeBase` documents of its ids.
 4. A plan call: the whole chapter as `TutorialPlan` JSON (JSON mode, up to
-   8000 tokens). The rules ask for steps that check what a lesson teaches
+   32000 tokens). The rules ask for steps that check what a lesson teaches
    (place or build a machine, interact to use it, obtain or craft materials),
    build patterns of touching blocks with listed states only, one milestone
    last per lesson, and ids only from the facts, draft, passages and
@@ -274,8 +274,10 @@ background thread for every chapter still marked `skeleton`, one mod at a
 time, saving the graph after each, so a large pack is written across sessions
 while the player plays; without an API key only saved plans apply. The pack
 facts and knowledge-base documents are read on the main thread before the
-worker starts. `TutorialModel` sets the model up for the pass: JSON answers,
-8000 tokens and at least 4 minutes per answer.
+worker starts. `TutorialModel` sets the model up for the pass: JSON answers with
+thinking off (`thinking: disabled`; a thinking model spends the token limit on
+its reasoning and returns an empty answer), 32000 tokens and at least 4
+minutes per answer. An empty answer error names the `finish_reason`.
 
 `ChapterQuality` measures every chapter the same way: lessons with a goal,
 item quests after the quests giving their stations and parts (an advancement

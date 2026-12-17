@@ -265,4 +265,4 @@ given:
 
 It writes each plan to `run/tutorial-trial/<modid>.json`, with a report and a
 transcript of the calls beside it; `-Pmctutor.trial.dry=true` writes the
-prompts without calling the model.
+prompts without calling the model. The trial waits up to 40 minutes.

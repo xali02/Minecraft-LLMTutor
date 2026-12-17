@@ -36,23 +36,28 @@ public final class DeepSeekClient
     private final EngineConfig config;
     private final int maxTokens;
     private final boolean jsonAnswers;
+    private final boolean thinking;
     private final HttpClient httpClient;
 
     public DeepSeekClient(EngineConfig config)
     {
-        this(config, 0, false);
+        this(config, 0, false, true);
     }
 
     /**
-     * @param maxTokens   the most tokens an answer may have; 0 for the API's default
+     * @param maxTokens   the most tokens an answer may have; 0 for the API's default. A thinking
+     *                    model's reasoning counts towards it.
      * @param jsonAnswers ask for a JSON object answer ({@code response_format: json_object}); the
      *                    prompt must then mention JSON
+     * @param thinking    false to ask the model to answer without reasoning first
+     *                    ({@code thinking: disabled}); true leaves the model's default
      */
-    public DeepSeekClient(EngineConfig config, int maxTokens, boolean jsonAnswers)
+    public DeepSeekClient(EngineConfig config, int maxTokens, boolean jsonAnswers, boolean thinking)
     {
         this.config = Objects.requireNonNull(config, "config");
         this.maxTokens = maxTokens;
         this.jsonAnswers = jsonAnswers;
+        this.thinking = thinking;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -124,7 +129,7 @@ public final class DeepSeekClient
                 .answer().orElse("");
     }
 
-    private JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
+    JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
     {
         JsonObject root = new JsonObject();
         root.addProperty("model", config.model());
@@ -132,6 +137,12 @@ public final class DeepSeekClient
         if (maxTokens > 0)
         {
             root.addProperty("max_tokens", maxTokens);
+        }
+        if (!thinking)
+        {
+            JsonObject off = new JsonObject();
+            off.addProperty("type", "disabled");
+            root.add("thinking", off);
         }
         if (jsonAnswers)
         {
@@ -225,9 +236,12 @@ public final class DeepSeekClient
 
     private static LlmTurn parseResponse(HttpResponse<String> response)
     {
-        int status = response.statusCode();
-        String body = response.body();
+        return parseBody(response.statusCode(), response.body());
+    }
 
+    /** The turn in a response with {@code status} and {@code body}. */
+    static LlmTurn parseBody(int status, String body)
+    {
         if (status < 200 || status >= 300)
         {
             throw new DeepSeekException("DeepSeek returned HTTP " + status + errorMessage(body));
@@ -258,7 +272,10 @@ public final class DeepSeekClient
             // Blank content is legitimate when the model asked for tools instead of answering.
             if ((content == null || content.isBlank()) && toolCalls.isEmpty())
             {
-                throw new DeepSeekException("DeepSeek returned an empty answer");
+                // "length" here usually means a thinking model spent max_tokens on its reasoning.
+                String reason = optString(first, "finish_reason");
+                throw new DeepSeekException("DeepSeek returned an empty answer"
+                        + (reason == null || reason.isBlank() ? "" : " (finish_reason: " + reason + ")"));
             }
             return new LlmTurn(content, toolCalls);
         }

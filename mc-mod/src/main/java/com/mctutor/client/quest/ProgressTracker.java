@@ -25,6 +25,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,8 +37,8 @@ import java.util.Set;
  * dimension, plus crafted items, used and placed blocks, items used on blocks, opened block
  * screens and killed creatures from the activity log (and the crafting event directly). Build
  * quests are checked in the world around each block placed since the last check. Finished
- * checklist tasks are saved as they happen. A completed quest shows a toast; its children unlock
- * through their prerequisites.
+ * checklist tasks are saved as they happen. Completed quests go to {@link QuestFeedback} (toasts
+ * and sounds); their children unlock through their prerequisites.
  */
 @Mod.EventBusSubscriber(modid = MCTutorMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ProgressTracker
@@ -116,14 +117,15 @@ public final class ProgressTracker
         {
             QuestClient.completeTask(task.questId(), task.taskId());
         }
-        List<Quest> done = ProgressEvaluator.newlyDone(graph, QuestClient.progress(), seen);
-        for (Quest quest : done)
+        List<Quest> fresh = new ArrayList<>();
+        for (Quest quest : ProgressEvaluator.newlyDone(graph, QuestClient.progress(), seen))
         {
             if (QuestClient.complete(quest))
             {
-                mc.getToasts().addToast(QuestToast.completed(quest.title(), quest.icon()));
+                fresh.add(quest);
             }
         }
+        QuestFeedback.completed(fresh);
         // Single-use facts are spent once checked against the current graph.
         crafted.clear();
         used.clear();

@@ -69,7 +69,7 @@ public final class ProgressEvaluator
             case PLACE_BLOCK -> seen.placed().contains(id);
             case BUILD -> questId != null && seen.built().contains(questId);
             case INTERACT -> target.with().isEmpty() ? seen.opened().contains(id) : seen.interactions().contains(target.key());
-            case READ, CHECKLIST -> false;
+            case READ, CHECKLIST, COMPLETE_QUEST -> false;
         };
     }
 
@@ -123,18 +123,39 @@ public final class ProgressEvaluator
         return out;
     }
 
-    /** Quests of {@code graph} not yet done in {@code progress} that {@code seen} satisfies. */
+    /**
+     * Quests of {@code graph} not yet done in {@code progress} that {@code seen} satisfies, then the
+     * {@link QuestKind#COMPLETE_QUEST} quests whose quest is done already or in this list.
+     */
     public static List<Quest> newlyDone(QuestGraph graph, QuestProgress progress, Observation seen)
     {
         List<Quest> out = new ArrayList<>();
+        List<Quest> pointers = new ArrayList<>();
         for (Chapter chapter : graph.chapters())
         {
             for (Quest quest : chapter.quests())
             {
-                if (!progress.isDone(quest.id()) && satisfied(quest, seen, progress.tasksDone(quest.id())))
+                if (progress.isDone(quest.id()))
+                {
+                    continue;
+                }
+                if (quest.kind() == QuestKind.COMPLETE_QUEST)
+                {
+                    pointers.add(quest);
+                }
+                else if (satisfied(quest, seen, progress.tasksDone(quest.id())))
                 {
                     out.add(quest);
                 }
+            }
+        }
+        Set<String> now = new java.util.HashSet<>(out.stream().map(Quest::id).toList());
+        for (Quest quest : pointers)
+        {
+            String source = quest.target().id();
+            if (progress.isDone(source) || now.contains(source))
+            {
+                out.add(quest);
             }
         }
         return out;

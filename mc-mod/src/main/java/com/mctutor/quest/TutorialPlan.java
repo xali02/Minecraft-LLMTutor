@@ -21,7 +21,7 @@ import java.util.Set;
  *
  * <p>JSON:
  * <pre>{@code
- * {"mod": "<modid>", "lessons": [
+ * {"mod": "<modid>", "summary": "...", "lessons": [
  *   {"name": "...", "goal": "...", "concept": "...", "steps": [
  *     {"kind": "craft", "target": "<item id>", "note": "...", "role": "core", "milestone": false},
  *     {"kind": "interact", "target": "<block id>", "with": "<item id>"},
@@ -31,8 +31,9 @@ import java.util.Set;
  *     {"kind": "read", "target": "<topic>"}]}]}
  * }</pre>
  * Kinds are the {@link QuestKind} names, case-insensitive, or the short forms in {@link #KIND_ALIASES}.
+ * {@code summary} (optional) is a sentence or two about the mod for the chapter page.
  */
-public record TutorialPlan(String modId, List<Lesson> lessons)
+public record TutorialPlan(String modId, List<Lesson> lessons, String summary)
 {
     /** Short kind names a tutorial may use. */
     public static final Map<String, QuestKind> KIND_ALIASES = Map.ofEntries(
@@ -80,12 +81,62 @@ public record TutorialPlan(String modId, List<Lesson> lessons)
             String key = kind == QuestKind.CHECKLIST || kind == QuestKind.READ ? slug(target.id()) : target.key();
             return Quest.idFor(modId, kind, key);
         }
+
+        public Step withRole(QuestRole newRole)
+        {
+            return new Step(kind, target, title, note, newRole, icon, milestone, tasks, pattern);
+        }
+
+        public Step withMilestone(boolean newMilestone)
+        {
+            return new Step(kind, target, title, note, role, icon, newMilestone, tasks, pattern);
+        }
+
+        public Step withText(String newTitle, String newIcon)
+        {
+            return new Step(kind, target, newTitle, note, role, newIcon, milestone, tasks, pattern);
+        }
     }
 
     public TutorialPlan
     {
         modId = modId == null ? "" : modId.strip();
         lessons = lessons == null ? List.of() : List.copyOf(lessons);
+        summary = summary == null ? "" : summary.strip();
+    }
+
+    public TutorialPlan(String modId, List<Lesson> lessons)
+    {
+        this(modId, lessons, "");
+    }
+
+    public TutorialPlan withLessons(List<Lesson> newLessons)
+    {
+        return new TutorialPlan(modId, newLessons, summary);
+    }
+
+    /**
+     * A chapter read back as a plan, one lesson per view (section) with its goal and intro: how the
+     * skeleton is shown to the tutorial pass as a draft, and how a draft is checked like a plan.
+     */
+    public static TutorialPlan fromChapter(Chapter chapter)
+    {
+        List<Lesson> lessons = new ArrayList<>();
+        for (Chapter.Section view : chapter.views())
+        {
+            List<Step> steps = new ArrayList<>();
+            for (String id : view.quests())
+            {
+                chapter.quest(id).ifPresent(q ->
+                {
+                    String icon = q.icon().equals(q.target().id()) ? "" : q.icon();
+                    steps.add(new Step(q.kind(), q.target(), q.title().equals(q.id()) ? "" : q.title(), "", q.role(), icon,
+                            false, q.tasks(), q.pattern()));
+                });
+            }
+            lessons.add(new Lesson(view.name(), view.goal(), view.intro(), steps));
+        }
+        return new TutorialPlan(chapter.modId(), lessons, chapter.summary());
     }
 
     /** Every step of every lesson, in order. */
@@ -116,7 +167,7 @@ public record TutorialPlan(String modId, List<Lesson> lessons)
             }
             lessons.add(new Lesson(string(lesson, "name"), string(lesson, "goal"), string(lesson, "concept"), steps));
         }
-        return new TutorialPlan(string(o, "mod"), lessons);
+        return new TutorialPlan(string(o, "mod"), lessons, string(o, "summary"));
     }
 
     private static Step step(JsonObject s)
@@ -165,7 +216,13 @@ public record TutorialPlan(String modId, List<Lesson> lessons)
     static QuestKind kind(String name)
     {
         QuestKind alias = KIND_ALIASES.get(name.toLowerCase(Locale.ROOT));
-        return alias != null ? alias : enumValue(QuestKind.class, name, "kind");
+        QuestKind kind = alias != null ? alias : enumValue(QuestKind.class, name, "kind");
+        // A step checks the game; pointing at another quest is the main path's own kind.
+        if (kind == QuestKind.COMPLETE_QUEST)
+        {
+            throw new JsonParseException("unknown kind '" + name + "'");
+        }
+        return kind;
     }
 
     private static <E extends Enum<E>> E enumValue(Class<E> type, String name, String field)
@@ -188,6 +245,110 @@ public record TutorialPlan(String modId, List<Lesson> lessons)
     private static JsonArray array(JsonObject o, String key)
     {
         return o.has(key) && o.get(key).isJsonArray() ? o.getAsJsonArray(key) : new JsonArray();
+    }
+
+    /** The plan as JSON in the form {@link #fromJson} reads; kinds in their short form. */
+    public String toJson()
+    {
+        JsonObject root = new JsonObject();
+        root.addProperty("mod", modId);
+        if (!summary.isEmpty())
+        {
+            root.addProperty("summary", summary);
+        }
+        JsonArray lessonArray = new JsonArray();
+        for (Lesson lesson : lessons)
+        {
+            JsonObject l = new JsonObject();
+            l.addProperty("name", lesson.name());
+            l.addProperty("goal", lesson.goal());
+            l.addProperty("concept", lesson.concept());
+            JsonArray steps = new JsonArray();
+            for (Step step : lesson.steps())
+            {
+                JsonObject s = new JsonObject();
+                s.addProperty("kind", shortKind(step.kind()));
+                s.addProperty("target", step.target().id());
+                if (step.target().count() != 1)
+                {
+                    s.addProperty("count", step.target().count());
+                }
+                if (!step.target().with().isEmpty())
+                {
+                    s.addProperty("with", step.target().with());
+                }
+                if (!step.title().isEmpty())
+                {
+                    s.addProperty("title", step.title());
+                }
+                if (!step.note().isEmpty())
+                {
+                    s.addProperty("note", step.note());
+                }
+                s.addProperty("role", step.role().name().toLowerCase(Locale.ROOT));
+                if (!step.icon().isEmpty())
+                {
+                    s.addProperty("icon", step.icon());
+                }
+                if (step.milestone())
+                {
+                    s.addProperty("milestone", true);
+                }
+                if (!step.tasks().isEmpty())
+                {
+                    JsonArray tasks = new JsonArray();
+                    for (SubTask task : step.tasks())
+                    {
+                        JsonObject t = new JsonObject();
+                        t.addProperty("kind", shortKind(task.kind()));
+                        t.addProperty("target", task.target().id());
+                        if (task.target().count() != 1)
+                        {
+                            t.addProperty("count", task.target().count());
+                        }
+                        if (!task.target().with().isEmpty())
+                        {
+                            t.addProperty("with", task.target().with());
+                        }
+                        tasks.add(t);
+                    }
+                    s.add("tasks", tasks);
+                }
+                if (step.pattern() != null)
+                {
+                    JsonObject p = new JsonObject();
+                    if (!step.pattern().centre().equals(step.target().id()))
+                    {
+                        p.addProperty("centre", step.pattern().centre());
+                    }
+                    JsonObject state = new JsonObject();
+                    step.pattern().state().forEach(state::addProperty);
+                    p.add("state", state);
+                    JsonArray neighbours = new JsonArray();
+                    for (BuildPattern.Neighbour n : step.pattern().neighbours())
+                    {
+                        JsonObject neighbour = new JsonObject();
+                        neighbour.addProperty("block", n.block());
+                        neighbour.addProperty("side", n.side().name().toLowerCase(Locale.ROOT));
+                        neighbours.add(neighbour);
+                    }
+                    p.add("neighbours", neighbours);
+                    s.add("pattern", p);
+                }
+                steps.add(s);
+            }
+            l.add("steps", steps);
+            lessonArray.add(l);
+        }
+        root.add("lessons", lessonArray);
+        return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root);
+    }
+
+    /** "obtain" for {@link QuestKind#OBTAIN_ITEM}: the short form a plan uses. */
+    public static String shortKind(QuestKind kind)
+    {
+        return KIND_ALIASES.entrySet().stream().filter(e -> e.getValue() == kind).map(Map.Entry::getKey).findFirst()
+                .orElse(kind.name().toLowerCase(Locale.ROOT));
     }
 
     // ------------------------------------------------------------------ chapter

@@ -11,7 +11,8 @@ import java.util.Set;
  *
  * @param icon     item id drawn for the mod on the pack map
  * @param position saved pack-map position; kept across rebuilds so the map does not move
- * @param author   {@link #SKELETON} for the offline result, {@link #LLM} once the writing pass ran
+ * @param author   {@link #SKELETON} for the offline result, {@link #LLM} once the writing pass ran,
+ *                 {@link #MAIN_PATH_AUTHOR} for the main path
  * @param sections how the quests are grouped into views; empty means one view of every quest
  */
 public record Chapter(String modId, String title, String summary, String icon, GridPos position, List<Quest> quests,
@@ -21,6 +22,10 @@ public record Chapter(String modId, String title, String summary, String icon, G
     public static final String LLM = "llm";
     /** The section that takes quests no other section lists. */
     public static final String MORE = "More";
+    /** The reserved mod id of the main path chapter, which the quest book lists in its own group. */
+    public static final String MAIN_PATH_ID = "mctutor_main_path";
+    /** The author of the main path chapter, which {@link MainPath} builds from the mod chapters. */
+    public static final String MAIN_PATH_AUTHOR = "main_path";
 
     /**
      * A named group of quests shown together.
@@ -76,7 +81,10 @@ public record Chapter(String modId, String title, String summary, String icon, G
         this(modId, title, summary, icon, position, quests, author, List.of());
     }
 
-    /** Sections listing only existing quests, each quest once; unlisted quests go to {@link #MORE}. */
+    /**
+     * Sections listing only existing quests, each quest once; unlisted quests go to {@link #MORE}.
+     * A single section is kept only when it has a goal or an intro.
+     */
     private static List<Section> normalize(List<Section> sections, List<Quest> quests)
     {
         if (sections == null || sections.isEmpty())
@@ -117,7 +125,9 @@ public record Chapter(String modId, String title, String summary, String icon, G
                 out.set(more, new Section(MORE, merged, out.get(more).intro(), out.get(more).goal()));
             }
         }
-        return out.size() <= 1 ? List.of() : List.copyOf(out);
+        // One section is worth keeping only for its words: a lesson's goal or intro.
+        boolean bare = out.size() == 1 && out.get(0).goal().isBlank() && out.get(0).intro().isBlank();
+        return out.isEmpty() || bare ? List.of() : List.copyOf(out);
     }
 
     /** The views of this chapter: its sections, or one section of every quest. */

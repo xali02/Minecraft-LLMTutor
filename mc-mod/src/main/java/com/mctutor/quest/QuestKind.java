@@ -27,7 +27,12 @@ public enum QuestKind
      */
     INTERACT,
     /** Finish every one of the quest's {@link SubTask}s. */
-    CHECKLIST;
+    CHECKLIST,
+    /**
+     * Complete another quest: the target id is that quest's id. Each quest of the main path
+     * ({@link MainPath}) points this way at the mod lesson it comes from.
+     */
+    COMPLETE_QUEST;
 
     /** {@code true} when the target id is an item id (icons, recipes and inventory checks use it). */
     public boolean targetsItem()

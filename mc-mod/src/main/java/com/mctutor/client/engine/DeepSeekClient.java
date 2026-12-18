@@ -34,11 +34,30 @@ public final class DeepSeekClient
             .create();
 
     private final EngineConfig config;
+    private final int maxTokens;
+    private final boolean jsonAnswers;
+    private final boolean thinking;
     private final HttpClient httpClient;
 
     public DeepSeekClient(EngineConfig config)
     {
+        this(config, 0, false, true);
+    }
+
+    /**
+     * @param maxTokens   the most tokens an answer may have; 0 for the API's default. A thinking
+     *                    model's reasoning counts towards it.
+     * @param jsonAnswers ask for a JSON object answer ({@code response_format: json_object}); the
+     *                    prompt must then mention JSON
+     * @param thinking    false to ask the model to answer without reasoning first
+     *                    ({@code thinking: disabled}); true leaves the model's default
+     */
+    public DeepSeekClient(EngineConfig config, int maxTokens, boolean jsonAnswers, boolean thinking)
+    {
         this.config = Objects.requireNonNull(config, "config");
+        this.maxTokens = maxTokens;
+        this.jsonAnswers = jsonAnswers;
+        this.thinking = thinking;
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -94,11 +113,43 @@ public final class DeepSeekClient
                 });
     }
 
-    private JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
+    /**
+     * One answer to a plain conversation without tools: the system prompt, then user and assistant
+     * turns alternating, a user turn first. Waits at most {@code wait}.
+     */
+    public String chat(String system, List<String> turns, java.time.Duration wait) throws Exception
+    {
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(ChatMessage.system(system));
+        for (int i = 0; i < turns.size(); i++)
+        {
+            messages.add(i % 2 == 0 ? ChatMessage.user(turns.get(i)) : ChatMessage.assistant(turns.get(i)));
+        }
+        return complete(messages, List.of()).get(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                .answer().orElse("");
+    }
+
+    JsonObject buildRequestBody(List<ChatMessage> messages, List<LlmTool> tools)
     {
         JsonObject root = new JsonObject();
         root.addProperty("model", config.model());
         root.addProperty("stream", false);
+        if (maxTokens > 0)
+        {
+            root.addProperty("max_tokens", maxTokens);
+        }
+        if (!thinking)
+        {
+            JsonObject off = new JsonObject();
+            off.addProperty("type", "disabled");
+            root.add("thinking", off);
+        }
+        if (jsonAnswers)
+        {
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_object");
+            root.add("response_format", format);
+        }
 
         JsonArray messageArray = new JsonArray();
         for (ChatMessage message : messages)
@@ -162,14 +213,38 @@ public final class DeepSeekClient
         return array;
     }
 
+    /** ": <message>" from an error body ({@code {"error": {"message": ...}}}), or nothing. */
+    static String errorMessage(String body)
+    {
+        try
+        {
+            JsonObject root = com.google.gson.JsonParser.parseString(body == null ? "" : body).getAsJsonObject();
+            JsonElement error = root.get("error");
+            JsonElement message = error != null && error.isJsonObject() ? error.getAsJsonObject().get("message") : null;
+            if (message != null && message.isJsonPrimitive())
+            {
+                String text = message.getAsString().strip();
+                return ": " + (text.length() > 200 ? text.substring(0, 200) : text);
+            }
+        }
+        catch (RuntimeException ignored)
+        {
+            // not JSON: the status says enough
+        }
+        return "";
+    }
+
     private static LlmTurn parseResponse(HttpResponse<String> response)
     {
-        int status = response.statusCode();
-        String body = response.body();
+        return parseBody(response.statusCode(), response.body());
+    }
 
+    /** The turn in a response with {@code status} and {@code body}. */
+    static LlmTurn parseBody(int status, String body)
+    {
         if (status < 200 || status >= 300)
         {
-            throw new DeepSeekException("DeepSeek returned HTTP " + status);
+            throw new DeepSeekException("DeepSeek returned HTTP " + status + errorMessage(body));
         }
 
         try
@@ -197,7 +272,10 @@ public final class DeepSeekClient
             // Blank content is legitimate when the model asked for tools instead of answering.
             if ((content == null || content.isBlank()) && toolCalls.isEmpty())
             {
-                throw new DeepSeekException("DeepSeek returned an empty answer");
+                // "length" here usually means a thinking model spent max_tokens on its reasoning.
+                String reason = optString(first, "finish_reason");
+                throw new DeepSeekException("DeepSeek returned an empty answer"
+                        + (reason == null || reason.isBlank() ? "" : " (finish_reason: " + reason + ")"));
             }
             return new LlmTurn(content, toolCalls);
         }

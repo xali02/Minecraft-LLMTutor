@@ -86,7 +86,7 @@ public final class Sections
             if (section.name().startsWith(STARTED))
             {
                 ordered.set(i, new Chapter.Section(Chapter.MORE + section.name().substring(STARTED.length()), section.quests(),
-                        section.intro()));
+                        section.intro(), section.goal()));
             }
         }
         return ordered;
@@ -101,45 +101,6 @@ public final class Sections
      */
     public static List<Chapter.Section> flowForward(List<Chapter.Section> sections, List<Quest> quests)
     {
-        return flowForward(sections, quests, false);
-    }
-
-    /**
-     * Sections of a tutorial chapter: one per stage, in the tutorial's order, holding the quests
-     * of its steps ({@code stageOf}: quest id to stage index) and the stage's prose as intro.
-     * Every other quest joins the section of its latest prerequisite (quests are
-     * visited shallowest first), else the first stage. Then {@link #flowForward} keeps stages in
-     * order where their prerequisites allow and cuts those above {@link #SECTION_MAX}.
-     */
-    public static List<Chapter.Section> stages(com.mctutor.knowledge.guide.Tutorial tutorial, List<Quest> quests,
-                                               Map<String, Integer> stageOf)
-    {
-        Map<String, Integer> sectionOf = new HashMap<>(stageOf);
-        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
-        List<Quest> byDepth = new ArrayList<>(quests);
-        byDepth.sort(Comparator.comparing(q -> depth.getOrDefault(q.id(), 0)));
-        for (Quest quest : byDepth)
-        {
-            if (!sectionOf.containsKey(quest.id()))
-            {
-                // After everything it needs: the stage of its latest prerequisite.
-                sectionOf.put(quest.id(), quest.prerequisites().stream().map(sectionOf::get).filter(java.util.Objects::nonNull)
-                        .max(Integer::compare).orElse(0));
-            }
-        }
-        List<Chapter.Section> out = new ArrayList<>();
-        for (int s = 0; s < tutorial.stages().size(); s++)
-        {
-            int stage = s;
-            List<String> ids = quests.stream().map(Quest::id).filter(id -> sectionOf.get(id) == stage).toList();
-            out.add(new Chapter.Section(tutorial.stages().get(s).name(), ids, tutorial.stages().get(s).intro()));
-        }
-        return flowForward(out, quests, true);
-    }
-
-    /** As {@link #flowForward(List, List)}; with {@code keepOrder}, ready sections keep their given order (a tutorial's stages). */
-    public static List<Chapter.Section> flowForward(List<Chapter.Section> sections, List<Quest> quests, boolean keepOrder)
-    {
         if (sections.isEmpty())
         {
             return sections;
@@ -153,7 +114,7 @@ public final class Sections
         {
             ordered.add(new Chapter.Section(Chapter.MORE, unlisted));
         }
-        ordered = topological(ordered, quests, depth, keepOrder);
+        ordered = topological(ordered, quests, depth);
         Map<String, Integer> sectionOf = new HashMap<>();
         for (int i = 0; i < ordered.size(); i++)
         {
@@ -210,7 +171,8 @@ public final class Sections
             for (int part = 0; part < parts; part++)
             {
                 List<String> slice = ids.subList(part * each, Math.min(ids.size(), (part + 1) * each));
-                out.add(new Chapter.Section(parts == 1 ? name : name + " " + (part + 1), slice, ordered.get(i).intro()));
+                out.add(new Chapter.Section(parts == 1 ? name : name + " " + (part + 1), slice, ordered.get(i).intro(),
+                        parts == 1 ? ordered.get(i).goal() : ""));
             }
         }
         return uniqueNames(out);
@@ -221,8 +183,7 @@ public final class Sections
      * quests it needs; among the sections that are ready, the one with the shallowest mean depth
      * goes first. Sections that need each other (a cycle) are taken by mean depth.
      */
-    static List<Chapter.Section> topological(List<Chapter.Section> sections, List<Quest> quests, Map<String, Integer> depth,
-                                             boolean keepOrder)
+    static List<Chapter.Section> topological(List<Chapter.Section> sections, List<Quest> quests, Map<String, Integer> depth)
     {
         Map<String, Integer> origin = new HashMap<>();
         for (int i = 0; i < sections.size(); i++)
@@ -264,7 +225,7 @@ public final class Sections
                     continue;
                 }
                 boolean ready = placed.containsAll(needs.get(i));
-                if (best < 0 || ready && !bestReady || ready == bestReady && !keepOrder && mean[i] < mean[best])
+                if (best < 0 || ready && !bestReady || ready == bestReady && mean[i] < mean[best])
                 {
                     best = i;
                     bestReady = ready;
@@ -289,9 +250,114 @@ public final class Sections
             {
                 name = name + " " + seen.merge(name, 1, Integer::sum);
             }
-            out.add(new Chapter.Section(name, section.quests(), section.intro()));
+            out.add(new Chapter.Section(name, section.quests(), section.intro(), section.goal()));
         }
         return out;
+    }
+
+    /**
+     * Each section read as a path: a quest with no prerequisite inside its own section follows the
+     * section's quest before it (in the section's order), so a lesson's loose quests line up
+     * instead of standing alone. Every prerequisite a quest had stays; nothing links across
+     * sections, the first quest of a section is left as it is, and a link that would close a cycle
+     * is skipped.
+     */
+    public static List<Quest> lessonPaths(List<Chapter.Section> sections, List<Quest> quests)
+    {
+        Map<String, Quest> byId = new LinkedHashMap<>();
+        quests.forEach(q -> byId.put(q.id(), q));
+        for (Chapter.Section section : sections)
+        {
+            List<String> ids = section.quests().stream().filter(byId::containsKey).toList();
+            java.util.Set<String> inSection = new java.util.HashSet<>(ids);
+            for (int i = 1; i < ids.size(); i++)
+            {
+                Quest q = byId.get(ids.get(i));
+                String before = ids.get(i - 1);
+                if (q.prerequisites().stream().anyMatch(inSection::contains) || needs(byId, before, q.id()))
+                {
+                    continue;
+                }
+                List<String> pres = new ArrayList<>(q.prerequisites());
+                pres.add(before);
+                byId.put(q.id(), new Quest(q.id(), q.title(), q.description(), q.icon(), q.kind(), q.target(), pres, q.sources(),
+                        q.role(), q.tasks(), q.pattern()));
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    /** Whether {@code from} needs {@code target}, directly or through other quests. */
+    private static boolean needs(Map<String, Quest> byId, String from, String target)
+    {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<String> todo = new java.util.ArrayDeque<>(List.of(from));
+        while (!todo.isEmpty())
+        {
+            String id = todo.pop();
+            if (id.equals(target))
+            {
+                return true;
+            }
+            Quest q = byId.get(id);
+            if (q != null && seen.add(id))
+            {
+                todo.addAll(q.prerequisites());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@code sections} with a goal each: a section that has none gets one from its milestone, the
+     * deepest core quest of the section (the last listed of equal depth), so every lesson says
+     * what the player can do by its end.
+     */
+    public static List<Chapter.Section> withGoals(List<Chapter.Section> sections, List<Quest> quests)
+    {
+        Map<String, Quest> byId = new HashMap<>();
+        quests.forEach(q -> byId.put(q.id(), q));
+        Map<String, Integer> depth = PrerequisiteGraph.depths(quests);
+        List<Chapter.Section> out = new ArrayList<>();
+        for (Chapter.Section section : sections)
+        {
+            if (!section.goal().isBlank())
+            {
+                out.add(section);
+                continue;
+            }
+            Quest milestone = null;
+            for (String id : section.quests())
+            {
+                Quest q = byId.get(id);
+                if (q != null && (milestone == null || q.role().locks() && (!milestone.role().locks()
+                        || depth.getOrDefault(id, 0) >= depth.getOrDefault(milestone.id(), 0))))
+                {
+                    milestone = q;
+                }
+            }
+            out.add(milestone == null ? section : new Chapter.Section(section.name(), section.quests(), section.intro(),
+                    goal(milestone)));
+        }
+        return out;
+    }
+
+    /** What finishing {@code quest} means, as a lesson goal: "Get Mechanical Press", "Enter The Nether". */
+    static String goal(Quest quest)
+    {
+        String title = quest.title();
+        return switch (quest.kind())
+        {
+            case OBTAIN_ITEM -> "Get " + title;
+            case CRAFT_ITEM -> "Craft " + title;
+            case ADVANCEMENT -> "Earn the advancement \"" + title + "\"";
+            case PLACE_BLOCK -> "Place " + title;
+            case BUILD -> "Build " + title;
+            case USE_BLOCK, INTERACT -> "Use " + title;
+            case CHECKLIST, COMPLETE_QUEST -> "Finish " + title;
+            case READ -> "Read " + title;
+            case VISIT_DIMENSION, KILL_ENTITY -> title;
+        };
     }
 
     /**

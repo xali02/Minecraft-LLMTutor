@@ -1,11 +1,5 @@
 package com.mctutor.quest;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -14,32 +8,25 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The block or item that runs each recipe type: the mechanical press for {@code create:pressing},
- * the cutting board for {@code farmersdelight:cutting}. A quest for an item made that way needs the
- * station first, which is how a tutorial reads ("build a press, then press sheets").
+ * The block or item that runs each recipe type. A quest for an item made that way needs the
+ * station first, which is how a tutorial reads ("build the machine, then make what it makes").
  *
- * <p>Known types come from the bundled {@code quest/stations.txt}. Any other type of a mod uses a
- * name heuristic: an item of the same mod whose id contains the type's stem (milling: "mill" finds
- * the millstone), machines first, then the shortest id. Plain crafting has no station.
+ * <p>Stations come from the game ({@link PackInputs#stations()}: JEI's recipe catalysts when JEI
+ * runs, else the item a recipe type shows as its toast symbol). A type the game says nothing about
+ * uses a name heuristic: an item of the same mod whose id contains the type's stem (milling: "mill"
+ * finds a millstone), machines first, then the shortest id. Plain crafting has no station.
  */
 public final class Stations
 {
-    static final String RESOURCE = "/quest/stations.txt";
     private static final int MIN_STEM = 4;
-    private static Map<String, List<String>> bundled;
 
     private final Map<String, List<String>> byType = new HashMap<>();
     private final Map<String, PackInputs.ItemInfo> items = new LinkedHashMap<>();
-    private final Map<String, List<String>> table;
+    private final Map<String, List<String>> fromGame;
 
     public Stations(PackInputs inputs)
     {
-        this(inputs, bundled());
-    }
-
-    Stations(PackInputs inputs, Map<String, List<String>> table)
-    {
-        this.table = table;
+        this.fromGame = inputs.stations();
         inputs.items().forEach(i -> items.put(i.id(), i));
     }
 
@@ -53,12 +40,18 @@ public final class Stations
         return byType.computeIfAbsent(recipeType, this::find);
     }
 
+    /** Whether the game itself names the station of {@code recipeType} (rather than the heuristic). */
+    public boolean fromGame(String recipeType)
+    {
+        List<String> listed = fromGame.get(recipeType);
+        return listed != null && listed.stream().anyMatch(items::containsKey);
+    }
+
     private List<String> find(String type)
     {
-        List<String> listed = table.get(type);
-        if (listed != null)
+        if (fromGame(type))
         {
-            return listed.stream().filter(items::containsKey).toList();
+            return fromGame.get(type).stream().filter(items::containsKey).distinct().toList();
         }
         String stem = stem(type);
         if (stem.length() < MIN_STEM)
@@ -90,44 +83,5 @@ public final class Stations
             }
         }
         return path;
-    }
-
-    /** The bundled table, read once. */
-    static synchronized Map<String, List<String>> bundled()
-    {
-        if (bundled == null)
-        {
-            bundled = parse(Stations.class.getResourceAsStream(RESOURCE));
-        }
-        return bundled;
-    }
-
-    static Map<String, List<String>> parse(InputStream in)
-    {
-        Map<String, List<String>> out = new HashMap<>();
-        if (in == null)
-        {
-            return out;
-        }
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)))
-        {
-            String line;
-            while ((line = reader.readLine()) != null)
-            {
-                line = line.trim();
-                if (line.isEmpty() || line.startsWith("#"))
-                {
-                    continue;
-                }
-                String[] parts = line.split("\\s+");
-                List<String> stations = new ArrayList<>(List.of(parts).subList(1, parts.length));
-                out.put(parts[0], List.copyOf(stations));
-            }
-        }
-        catch (IOException e)
-        {
-            return out;
-        }
-        return out;
     }
 }

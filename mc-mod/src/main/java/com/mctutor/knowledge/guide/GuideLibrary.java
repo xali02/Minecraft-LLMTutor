@@ -35,22 +35,18 @@ public final class GuideLibrary
 
     private final Map<String, List<GuideSection>> byMod;
     private final Map<String, String> skipped;
-    private final Map<String, Tutorial> tutorials;
-    /** The progression tutorial of a mod's guide folder (see {@link Tutorial}). */
-    public static final String TUTORIAL_FILE = "tutorial.md";
     private final Bm25Index<GuideSection> index = new Bm25Index<>();
 
-    private GuideLibrary(Map<String, List<GuideSection>> byMod, Map<String, String> skipped, Map<String, Tutorial> tutorials)
+    private GuideLibrary(Map<String, List<GuideSection>> byMod, Map<String, String> skipped)
     {
         this.byMod = byMod;
         this.skipped = skipped;
-        this.tutorials = tutorials;
         byMod.values().forEach(sections -> sections.forEach(s -> index.add(s, searchText(s))));
     }
 
     public static GuideLibrary empty()
     {
-        return new GuideLibrary(Map.of(), Map.of(), Map.of());
+        return new GuideLibrary(Map.of(), Map.of());
     }
 
     /** Loads every mod folder under the roots; missing roots are skipped. */
@@ -58,7 +54,6 @@ public final class GuideLibrary
     {
         Map<String, Map<String, List<GuideSection>>> files = new LinkedHashMap<>();
         Map<String, String> skipped = new LinkedHashMap<>();
-        Map<String, Tutorial> tutorials = new LinkedHashMap<>();
         for (Path root : roots)
         {
             if (root == null || !Files.isDirectory(root))
@@ -99,11 +94,6 @@ public final class GuideLibrary
                             }
                             String content = Files.readString(file, StandardCharsets.UTF_8);
                             files.computeIfAbsent(modId, k -> new LinkedHashMap<>()).put(name, GuideParser.parse(modId, name, content));
-                            if (name.equalsIgnoreCase(TUTORIAL_FILE))
-                            {
-                                // A later root (the user's folder) replaces the bundled tutorial.
-                                tutorials.put(modId, Tutorial.parse(modId, content));
-                            }
                         }
                     }
                 }
@@ -119,7 +109,7 @@ public final class GuideLibrary
                 byMod.put(mod, List.copyOf(all));
             }
         });
-        return new GuideLibrary(byMod, Map.copyOf(skipped), Map.copyOf(tutorials));
+        return new GuideLibrary(byMod, Map.copyOf(skipped));
     }
 
     /** Mods listed in a root's {@value #SKIPPED_FILE}, with the reason given there. */
@@ -129,18 +119,6 @@ public final class GuideLibrary
     }
 
     /** Mod ids that have at least one guide passage. */
-    /** The progression tutorial of {@code modId}, or null when its guide folder has none. */
-    public Tutorial tutorial(String modId)
-    {
-        return tutorials.get(modId);
-    }
-
-    /** Every loaded tutorial by mod id. */
-    public Map<String, Tutorial> tutorials()
-    {
-        return tutorials;
-    }
-
     public Set<String> mods()
     {
         return new TreeSet<>(byMod.keySet());
